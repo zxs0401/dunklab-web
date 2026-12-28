@@ -1390,10 +1390,10 @@ function adjustNext(date,logs){
  if(!f){
   const last=Object.keys(logs).filter(d=>d<date).sort().at(-1)
   if(last&&logs[last].discomfort===3)return {level:2,why:'最近一次记录有疼痛，尚无更新。请先评估恢复状态。'}
-  return {level:0,why:'尚无前一天的反馈，按基础安排。'}
+  return {level:0,why:'尚无前一天的反馈，沿用各动作安排。'}
  }
  const notes=(f.note||'').replace(/没有疼痛|没有不适|不疼|无疼痛|不痛|无痛/g,'')
- if(f.discomfort>=3||/疼|刺痛|锐痛|麻木|受伤|扭伤|腰痛|膝痛|加重/.test(notes))
+ if(f.discomfort>=3||Object.values(f.lifts||{}).some(x=>x.quality==='pain')||/疼|刺痛|锐痛|麻木|受伤|扭伤|腰痛|膝痛/.test(notes))
   return {level:2,why:'反馈包含疼痛或风险提示。暂停训练，先评估症状；如持续或加重请寻求专业评估。'}
  if(f.discomfort>=2||f.effort>=9||f.fatigue===2&&f.morning===2)
   return {level:2,why:'明显不适、用力很高或恢复差且疲劳重，安排休息，不补课。'}
@@ -1416,7 +1416,85 @@ function adjustNext(date,logs){
  const bad=sample.filter(p=>p.bad).length
  if(sample.length>=3&&bad>sample.length/2)reasons.push('相似训练后常恢复不佳')
  const evidence=sample.length>=3?' 相似记录 '+sample.length+' 次，其中 '+bad+' 次次晨恢复差。':' 相似记录不足 3 次，仅使用规则。'
- return {level:reasons.length?1:0,why:(reasons.length?reasons.join('、')+'，建议精简。':'维持原安排，不额外增加训练量。')+evidence}
+ return {level:reasons.length?1:0,why:(reasons.length?reasons.join('、')+'，建议精简。':'按各动作的最新目标执行。')+evidence}
+}
+const defaultSteps={barStep:2.5,dbStep:1,pinStep:5}
+function liftSpec(task,i){
+ const [name,dose,key]=task
+ const m=dose.match(/^(\d+) × (\d+)(.*)$/)
+ if(!m&&!dose.endsWith('次'))return
+ const court=i===2||i===6,upperDay=cycle[i]===upper
+ const sets=m?+m[1]:1,reps=m?+m[2]:parseInt(dose,10)
+ if(!Number.isFinite(reps))return
+ const suffix=m?m[3]:'次'
+ const timed=suffix.includes('秒')
+ const step=key==='kgCurl'?'pinStep':key&&loads[key][1].includes('每手')?'dbStep':'barStep'
+ return {id:key||((upperDay?'upper':i)+'-'+name),name,key,sets,reps,suffix,timed,step,court,upperDay,
+  interval:upperDay?4:8,main:['kgA','kgB','kgClean'].includes(key),
+  display:(s,n)=>m?s+' × '+n+suffix:n+' 次'}
+}
+function liftHistory(spec,date,state){
+ const since=state.resets?.[spec.id]||''
+ return Object.keys(state.logs).filter(d=>d<date&&d>=since&&state.logs[d].lifts?.[spec.id])
+  .sort().reverse().slice(0,2).map(d=>{
+   const log=state.logs[d],x=log.lifts[spec.id]
+   const mornings=Array.from({length:spec.upperDay?1:3},(_,i)=>state.logs[dayPlus(d,i+1)])
+   const response=adjustNext(dayPlus(d,1),state.logs)
+   const pain=log.discomfort===3||x.quality==='pain'||mornings.some(f=>f?.discomfort===3)||
+    response.level===2&&/疼痛|风险/.test(response.why)
+   const tired=log.fatigue===2||log.discomfort>0||log.effort>=9||log.morning===2||
+    mornings.some(f=>f&&(f.morning===2||f.discomfort>0))
+   const missed=x.sets<x.targetSets||x.reps<x.targetReps
+   const complete=mornings.every(f=>f&&f.morning===0&&f.discomfort===0)
+   const easy=!pain&&!tired&&!missed&&complete&&log.completion==='all'&&log.effort<=7&&
+    (x.targetKg==null||x.targetKg===x.kg)&&
+    x.quality==='good'&&(spec.court||spec.timed||x.rir>=3)&&response.level===0
+   return {d,x,pain,tired,missed,easy,complete}
+  })
+}
+function adaptiveTask(task,i,date,state){
+ const base=taskInfo(task,state.weights),s=liftSpec(task,i)
+ if(!s)return base
+ const [a,b]=liftHistory(s,date,state)
+ let kg=s.key?state.weights[s.key]??loads[s.key][2]:0,sets=s.sets,reps=s.reps,why='',paused=false
+ if(a){
+  const x=a.x,step=state.steps?.[s.step]||defaultSteps[s.step]
+  kg=Math.min(x.kg,x.targetKg??x.kg)
+  sets=Math.min(sets,x.targetSets)
+  reps=x.targetReps
+  const consecutive=b&&dayPlus(b.d,s.interval)===a.d&&dayPlus(a.d,s.interval)===date
+  const progress=state.autoLevel!=='down'&&state.level==='normal'&&a.easy&&consecutive&&b.easy&&b.x.kg===kg&&
+   b.x.targetReps===reps&&b.x.targetSets===sets
+  const unit=s.timed?5:1
+  const hard=a.tired||a.missed||x.quality==='slow'||(x.rir!=null&&x.rir<=1)
+  if(a.pain){
+   paused=true;why='记录中有疼痛风险，暂停此动作。先评估并确认恢复。'
+  }else if(hard){
+   const reason=a.tired?'疲劳或恢复不佳':a.missed?'未完成目标':x.quality==='slow'?'动作质量下降':'余力不足'
+   const less=kg>0?Math.ceil(kg*.05/step)*step:0
+   if(less>0&&less<=kg*.15)kg=+(kg-less).toFixed(3)
+   if(s.court&&sets>1)sets--
+   else if(reps>unit&&(s.key!=='kgClean'||kg===x.kg))reps=Math.max(unit,Math.min(reps-unit,x.reps||unit))
+   else if(kg===x.kg&&sets>1)sets--
+   else if(kg===x.kg)paused=true
+   why=reason+(paused?'，已达最低量，暂停评估。':'，减少下次负荷。')
+  }else if(progress){
+   if(sets<s.sets){sets++;why='连续两次完成，恢复一组。'}
+   else if(reps<s.reps){reps=Math.min(s.reps,reps+unit);why='连续两次完成，逐步恢复次数。'}
+   else if(s.court)why='质量稳定，保持专项训练量，不追加跳跃。'
+   else if(kg>0&&step<=kg*.05&&kg+step<=500&&(s.main||reps>=s.reps+2)){
+    kg=+(kg+step).toFixed(3);reps=s.reps;why='连续两次轻松完成且恢复良好，加一个档位。'
+   }else if(!s.main&&reps<s.reps+2*unit){
+    reps+=unit;why=s.timed?'连续两次稳定，每组增加 5 秒。':'连续两次稳定，每组增加 1 次。'
+   }else why='已到次数上限或器械增量过大，维持。'
+  }else why=!a.complete?'恢复记录未齐或状态一般，暂不增加。':state.autoLevel==='down'?'只减量模式，维持。':'未满足连续两次进阶条件，维持。'
+  if(s.key)base[2]=kg===0?'自重 · 额外 0 kg':loads[s.key][1]+' '+kg+' kg'
+  if(x.kg>kg&&!hard&&!paused)why+=' 不按超出目标的实重上调。'
+  base[1]=s.display(sets,reps)
+  if(paused){base[1]='暂停';base[2]='';base[3]='';base[4]=''}
+ }
+ base[5]={...s,kg,sets,reps,why,paused}
+ return base
 }
 function dayPlan(date,state=planner){
  const i=cycleIndex(date,state),[name,kind,time,full]=cycle[i]
@@ -1426,7 +1504,7 @@ function dayPlan(date,state=planner){
  const title=off?'休息与恢复':light?['下肢 A · 徒手练习','上肢与核心','助跑步法','休息','后链 · 徒手练习','上肢与核心','助跑制动步法'][i]:name
  return {i,title,kind,badge:off?'休息日':light?'精简 · 约 20 分钟':time,
   why:(off&&cycle[i]!==rest?'原定'+name+'。':'')+(cycle[i]===rest&&a.level<2?'保留固定休息日，不顺延补课。':a.why)+(light&&state.level!=='normal'?' 当前为恢复模式，可在循环设置中修改。':''),
-  tasks:tasks.map(task=>taskInfo(task,state.weights))}
+  tasks:tasks.map(task=>off||light?taskInfo(task,state.weights):adaptiveTask(task,i,date,state))}
 }
 function savePlan(next){
  if(!write(planKey,next))return false
@@ -1458,9 +1536,9 @@ function renderPlan(){
  $('editLoads').hidden=cycle[p.i]===rest
  $('planTasks').replaceChildren()
  const done=planner.checks[date]||[]
- p.tasks.forEach(([name,dose,load,pause,tip])=>{
+ p.tasks.forEach(([name,dose,load,pause,tip,s])=>{
   const label=element($('planTasks'),'label',''),input=element(label,'input','')
-  input.type='checkbox';input.checked=done.includes(name);input.disabled=!!viewDay
+  input.type='checkbox';input.checked=done.includes(name);input.disabled=!!viewDay||!!s?.paused
   input.onchange=()=>{
    if(today()!==date){refreshDay();return}
    const list=input.checked?[...done,name]:done.filter(x=>x!==name)
@@ -1471,6 +1549,11 @@ function renderPlan(){
   element(lift,'b',name)
   element(lift,'em',[load,dose].filter(Boolean).join(' · '))
   if(pause)element(lift,'small',(/^\d/.test(pause)?'组间休息 ':'')+pause+' · '+tip)
+  if(s?.why)element(lift,'small',s.why)
+  if(s?.paused&&!viewDay)action($('planTasks'),'已评估恢复，重设此动作',()=>{
+   if(!confirm('确认已适合恢复此动作？将从基础设置重新开始，请先核对参考重量。'))return
+   if(savePlan({...planner,resets:{...planner.resets,[s.id]:planDate}})){renderPlan();buildLiftForm()}
+  })
  })
  $('planCount').textContent=viewDay?'预览 · 当天可勾选':'完成 '+p.tasks.filter(([n])=>done.includes(n)).length+' / '+p.tasks.length
  $('planCheck').textContent=viewDay?'回到今天':'填写训练感受 ↓'
@@ -1479,6 +1562,7 @@ function renderPlan(){
  element(panel,'strong','明天 · '+tomorrow.title)
  element(panel,'p',tomorrow.why)
  action(panel,'查看明天的安排',()=>{viewDay=1;renderPlan();$('dayCard').scrollIntoView({block:'center'})},'link')
+ renderNextLifts()
  const entries=Object.entries(planner.logs).sort(([a],[b])=>b.localeCompare(a))
  $('logCount').textContent='· '+entries.length+' 天'
  $('planHistory').replaceChildren()
@@ -1487,8 +1571,99 @@ function renderPlan(){
   element(item,'summary',d+' · '+f.title)
   element(item,'p',({all:'完成',part:'部分完成',skip:'未训练',rest:'休息'})[f.completion]+' · RPE '+(f.effort||'—')+' · 疲劳 '+['轻松','一般','很累'][f.fatigue]+' · 晨起 '+['好','一般','差'][f.morning]+' · '+['无不适','轻微酸胀','明显酸胀','疼痛或加重'][f.discomfort])
   if(f.note)element(item,'p',f.note)
+  for(const x of Object.values(f.lifts||{}))element(item,'p',x.name+' · '+x.summary)
   element(item,'p','次日建议 · '+f.advice,'muted')
  }
+}
+let liftFields=[]
+function buildLiftForm(){
+ const panel=$('liftLog')
+ panel.replaceChildren();liftFields=[]
+ for(const [name,dose,load,,,s] of dayPlan(planDate).tasks){
+  if(!s||s.paused)continue
+  if(!liftFields.length){
+   element(panel,'strong','逐项填写今天的实绩')
+   element(panel,'p','只记录做过的动作。按工作组填写，组间不同时取最少次数和最少余力。单侧按较弱侧。未填不进阶。','muted')
+  }
+  const saved=planner.logs[planDate]?.lifts?.[s.id]
+  const item=element(panel,'details',''),summary=element(item,'summary',name)
+  element(summary,'small',saved?'已记录 · '+saved.summary:'目标 · '+load+' · '+dose)
+  const group=element(item,'div','','pair')
+  function number(label,key,placeholder,min,max){
+   const input=element(element(group,'label',label),'input','')
+   input.type='number';input.inputMode=key==='kg'?'decimal':'numeric'
+   input.min=min;input.max=max;input.step=key==='kg'?'any':1
+   input.placeholder=placeholder??'实重';input.value=saved?.[key]??''
+   input.oninvalid=()=>{item.open=true}
+   return input
+  }
+  const kg=s.key?number(loads[s.key][1]+' kg','kg',s.kg,loads[s.key][2]===0?0:.1,500):null
+  const sets=number('完成组数','sets',s.sets,1,50)
+  const reps=number(s.timed?'每组秒数':s.suffix.includes('侧')?'每侧次数':'每组次数','reps',s.reps,1,600)
+  const rir=s.court||s.timed?null:number('剩余次数','rir','0–10',0,10)
+  const quality=element(element(item,'label','动作感受'),'select','')
+  for(const [k,v] of Object.entries({none:'未记录',good:'稳定、速度正常',slow:'明显变慢或变形',pain:'疼痛，停止'}))quality.add(new Option(v,k))
+  quality.value=saved?.quality||'none'
+  const fill=action(item,'按目标填组次和重量',()=>{
+   if(kg)kg.value=s.kg??''
+   sets.value=s.sets;reps.value=s.reps
+   if(!kg?.value&&kg)kg.focus()
+  })
+  fill.type='button'
+  const clear=action(item,'清除此项',()=>{
+   for(const el of [kg,sets,reps,rir])if(el)el.value=''
+   quality.value='none'
+  },'link')
+  clear.type='button'
+  liftFields.push({item,s,kg,sets,reps,rir,quality})
+ }
+}
+function getLiftLog(completion){
+ const result={}
+ for(const {item,s,kg,sets,reps,rir,quality} of liftFields){
+  const fields=[kg,sets,reps,rir].filter(Boolean)
+  if(quality.value==='none'&&fields.every(el=>el.value===''))continue
+  if(['rest','skip'].includes(completion)||quality.value==='none'||fields.some(el=>el.value==='')){
+   item.open=true;item.scrollIntoView({block:'center'})
+   toast('请补全「'+s.name+'」的实绩与感受，或清除此项。未练或休息不填实绩。')
+   return null
+  }
+  const x={name:s.name,kg:kg?+kg.value:0,sets:+sets.value,reps:+reps.value,rir:rir?+rir.value:null,
+   quality:quality.value,targetSets:s.sets,targetReps:s.reps,targetKg:s.kg}
+  x.summary=(kg?loads[s.key][1]+' '+x.kg+' kg · ':'')+x.sets+' × '+x.reps+(s.timed?' 秒':' 次')+
+   (rir?' · 余力 '+x.rir:'')+' · '+quality.selectedOptions[0].text
+  result[s.id]=x
+ }
+ return result
+}
+function renderNextLifts(){
+ const panel=$('nextLifts')
+ panel.replaceChildren()
+ const records=Object.keys(planner.logs).filter(d=>d<=planDate&&d>dayPlus(planDate,-8)&&Object.keys(planner.logs[d].lifts||{}).length)
+ if(!records.length)return
+ element(panel,'strong','下次同动作目标')
+ element(panel,'p','按当前记录预估，后续反馈会更新。当天休息或精简安排优先。')
+ const ids=new Set(records.flatMap(d=>Object.keys(planner.logs[d].lifts)))
+ for(let n=1;n<=8;n++){
+  const date=dayPlus(planDate,n),i=cycleIndex(date)
+  for(const task of cycle[i][3]){
+   const spec=liftSpec(task,i)
+   if(!spec||!ids.delete(spec.id)||!planner.logs[dayPlus(date,-spec.interval)]?.lifts?.[spec.id])continue
+   const day=dayPlan(date)
+   if(day.title!==cycle[i][0]){
+    const card=element(panel,'div','')
+    element(card,'strong',date.slice(5)+' · '+spec.name)
+    element(card,'small','当天已切换为'+day.title+'，不执行此动作。')
+    continue
+   }
+   const [name,dose,load,,,s]=adaptiveTask(task,i,date,planner)
+   const card=element(panel,'div','')
+   element(card,'strong',date.slice(5)+' · '+name)
+   element(card,'b',[load,dose].filter(Boolean).join(' · '))
+   element(card,'small',s.why||'采用当前基础设置。')
+  }
+ }
+ if(!panel.querySelector('div'))panel.replaceChildren()
 }
 const feedbackFields=['completion','effort','fatigue','morning','discomfort']
 function loadDiary(){
@@ -1496,7 +1671,10 @@ function loadDiary(){
  $('diaryDate').textContent=planDate
  for(const k of feedbackFields)$(k).value=f?.[k]??''
  $('feelNote').value=f?.note||''
- $('saveFeeling').textContent=f?'更新感受并调整明天':'保存感受并调整明天'
+ $('saveFeeling').textContent=f?'更新下次训练':'保存并更新下次训练'
+ $('autoLevel').value=planner.autoLevel||'auto'
+ for(const [id,v] of Object.entries(defaultSteps))$(id).value=planner.steps?.[id]||v
+ buildLiftForm()
  $('cycleStart').value=cycleIndex(planDate)
  $('cycleLevel').value=planner.level
  for(const key of Object.keys(loads))$(key).value=planner.weights[key]||''
@@ -1539,7 +1717,11 @@ $('cycleForm').onsubmit=e=>{
  const anchor=dayPlus(planDate,-Number($('cycleStart').value))
  const checks={...planner.checks}
  if(cycleIndex(planDate)!==+$('cycleStart').value||planner.level!==$('cycleLevel').value)delete checks[planDate]
- if(!savePlan({...planner,anchor,weights,checks,level:$('cycleLevel').value}))return
+ const resets={...planner.resets},steps={}
+ for(const k of Object.keys(defaultSteps))steps[k]=+$(k).value
+ for(const k of Object.keys(loads))if(weights[k]!==planner.weights[k])resets[k]=planDate
+ if(!savePlan({...planner,anchor,weights,checks,steps,resets,autoLevel:$('autoLevel').value,level:$('cycleLevel').value}))return
+ buildLiftForm()
  renderPlan();$('planSetup').open=false;$('dayCard').scrollIntoView({block:'start'});toast('已更新本机循环设置')
 }
 $('feelForm').onsubmit=e=>{
@@ -1548,11 +1730,16 @@ $('feelForm').onsubmit=e=>{
  const p=dayPlan(planDate),f={kind:p.title,title:p.title,note:$('feelNote').value.trim()}
  for(const k of feedbackFields)f[k]=k==='completion'?$(k).value:+$(k).value
  if(['skip','rest'].includes(f.completion)!==(f.effort===0))return toast('休息或未练请选 0，已训练请选择 1–10')
+ f.lifts=getLiftLog(f.completion)
+ if(!f.lifts)return
+ if(Object.values(f.lifts).some(x=>x.quality==='pain'))f.discomfort=3
  const logs={...planner.logs,[planDate]:f}
  const next=dayPlan(dayPlus(planDate,1),{...planner,logs})
  f.advice=next.title+' · '+next.why
  if(!savePlan({...planner,logs}))return
- $('saveFeeling').textContent='更新感受并调整明天'
+ $('discomfort').value=f.discomfort
+ $('saveFeeling').textContent='更新下次训练'
+ buildLiftForm()
  renderPlan();$('nextPlan').scrollIntoView({block:'center'});toast('已保存到本机，明日安排已更新')
 }
 $('planToday').onclick=()=>{viewDay=0;renderPlan()}

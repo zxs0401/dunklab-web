@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=loads1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=loads1"></script></head>
+<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=auto1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=auto1"></script></head>
 <body>
 <header><div class="wrap bar"><button id="logo" data-page="home"><svg viewBox="0 0 40 40" width="38" height="38"><circle cx="20" cy="20" r="19" fill="#ff6025"/><g fill="none" stroke="#171819" stroke-width="2.3" transform="rotate(32 20 20)"><path d="M20 1V39M1 20H39M8 5Q24 20 8 35M32 5Q16 20 32 35"/></g></svg>DunkLab</button>
 <nav><button data-page="home">训练总览</button><button data-page="plan">训练计划</button><button data-page="review">视频复盘</button><button data-page="stats">训练数据</button></nav>
@@ -45,19 +45,23 @@
 <button id="fillLoads" type="button" class="line">填入三个主项</button>
 <p class="muted">杠铃含杆，哑铃按单手，器械按本机标示。下方留空使用试重示例，主项留空不设工作重量。自重动作额外负重 0 kg。</p>
 <div id="loadInputs"></div>
+<label>逐动作调整<select id="autoLevel"><option value="auto">自动调整重量和次数</option><option value="down">只维持或减量</option></select></label>
+<div class="pair"><label>杠铃总重增量 kg<input id="barStep" type="number" min="0.1" max="10" step="any" required></label><label>哑铃每手增量 kg<input id="dbStep" type="number" min="0.1" max="10" step="any" required></label><label>器械一档 kg<input id="pinStep" type="number" min="0.1" max="20" step="any" required></label></div>
 <p class="muted">试重仅供选择起点，不能保证适合你。先充分热身，逐级试重；动作失控请减重，疼痛时停练。恢复日不套用常规重量。更改周期不改写已有日志。</p>
 <button class="black">保存设置</button></form></details></article>
 </div>
 <div>
 <article id="planDiary"><div class="head"><h2>今天感觉如何？</h2><span id="diaryDate" class="muted"></span></div>
 <form id="feelForm">
+<div id="liftLog"></div>
 <label>完成情况<select id="completion" required><option value="">请选择</option><option value="all">已完成</option><option value="part">部分完成</option><option value="skip">没训练</option><option value="rest">休息日</option></select></label>
 <div class="pair"><label>主观用力 RPE<select id="effort" required></select></label><label>训练后疲劳<select id="fatigue" required><option value="">请选择</option><option value="0">轻松</option><option value="1">一般</option><option value="2">很累</option></select></label></div>
 <div class="pair"><label>今天晨起恢复<select id="morning" required><option value="">请选择</option><option value="0">状态好</option><option value="1">一般</option><option value="2">恢复差</option></select></label><label>当前不适<select id="discomfort" required><option value="">请选择</option><option value="0">无</option><option value="1">轻微酸胀</option><option value="2">明显酸胀</option><option value="3">疼痛或加重</option></select></label></div>
 <label>补充感受（选填）<textarea id="feelNote" maxlength="500" placeholder="例如：最后一组很吃力，落地不稳。"></textarea></label>
-<button class="orange" id="saveFeeling">保存感受并调整明天</button></form>
+<button class="orange" id="saveFeeling">保存并更新下次训练</button></form>
 <div id="nextPlan" role="status"></div>
-<details><summary>调整依据 · 本机计算</summary><p class="muted">先检查不适、疲劳和用力程度。备注仅检查少量风险词，可能误判，请以选项为准。积累至少 3 次相似的训练与次晨记录后，参考最近邻的恢复表现。只会维持、精简或暂停，不补课、不自动加重。不能用于伤病诊断。</p></details>
+<div id="nextLifts"></div>
+<details><summary>调整依据 · 本机计算</summary><p class="muted">先处理疼痛、疲劳与恢复。至少 3 次相似记录后，整日安排还会参考近期相似训练的次晨反应。备注只识别少量风险词，不能用于诊断。</p><p class="muted">逐项按实绩调整。连续两次同重量、同目标完成，余力至少 3 次、质量稳定，且恢复记录良好，才允许进阶。下肢核对随后 3 天，上肢核对次日。一次只加一个器械档位（最多 5%）或增加次数。高翻不追次数，跳跃不加重量。记录不足不进阶。这里只提供计划建议，器械不匹配时选更轻档。</p></details>
 </article>
 <article><details><summary>训练日志 <span id="logCount"></span></summary><div id="planHistory"></div></details></article>
 </div></div>
