@@ -221,3 +221,10 @@ summary{cursor:pointer}
 #fullLocal{margin-bottom:14px;overflow-wrap:anywhere}
 #fullNote{margin:0}
 #chooseFull{margin-top:10px;min-height:44px}
+
+.fileHelp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:4px 0}
+.fileAlt{position:relative;display:inline-flex;align-items:center;min-height:44px;font-weight:700;color:#242424;text-decoration:underline;overflow:hidden}
+.fileAlt:focus-within{outline:2px solid #ff6025}
+.fileAlt input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#importState{overflow-wrap:anywhere}
+.importProbe{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}

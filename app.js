@@ -247,52 +247,80 @@ function importMessage(text){
  box.textContent=text
  box.hidden=false
 }
-$('file').onchange=e=>{
+for(const input of document.querySelectorAll('.anyVideo')){
+ input.onclick=()=>{input.value=''}
+ input.onchange=importVideo
+}
+$('file').onchange=importVideo
+function importVideo(e){
  const f=e.target.files?.[0]
  if(!f)return
  pendingImport?.()
+ show('review')
  const token=++opening
- let url,probe,timeout,done=false
- function release(keep=false){
-  if(done)return
-  done=true;clearTimeout(timeout);pendingImport=null
+ const mov=/\.mov$/i.test(f.name)||f.type==='video/quicktime'
+ const help=mov?'请先将原片下载到本机，在 Safari 或系统浏览器中点“从文件选择”。若仍无法解码，请导出 H.264 编码的 MP4 副本，改后缀无效。':'请选用本机可播放的视频，例如 H.264 编码的 MP4。'
+ const key='dunk.clip.'+JSON.stringify([f.name,f.size,f.lastModified])
+ const old=clips.find(c=>c.key===key)
+ if(old&&!video.error){selectClip(old);return}
+ let url,probe,timer,done=false
+ function clear(keep=false){
+  clearTimeout(timer)
   if(probe){
-   probe.onloadedmetadata=probe.onloadeddata=probe.ondurationchange=probe.onerror=null
-   probe.removeAttribute('src');probe.load()
+   probe.onloadedmetadata=probe.onloadeddata=probe.oncanplay=probe.ondurationchange=probe.onerror=null
+   probe.pause();probe.removeAttribute('src');probe.load();probe.remove();probe=null
   }
   if(url&&!keep)URL.revokeObjectURL(url)
+  url=null
  }
+ function finish(keep=false){
+  done=true;pendingImport=null;clear(keep)
+ }
+ pendingImport=()=>finish()
  function fail(reason){
-  release()
-  importMessage('导入失败 · '+f.name+'。'+reason+' 请重新选择本机可播放的视频，建议使用 H.264 编码的 MP4。')
+  if(done)return
+  finish()
+  importMessage('导入失败 · '+f.name+'。'+reason+' '+help)
  }
- try{
-  show('review')
-  importMessage('正在读取 '+f.name+' 的视频信息…')
-  if(!f.size)return fail('文件为空。')
-  const key='dunk.clip.'+JSON.stringify([f.name,f.size,f.lastModified])
-  const old=clips.find(c=>c.key===key)
-  if(old){selectClip(old);return}
-  pendingImport=release
-  url=URL.createObjectURL(f)
-  probe=document.createElement('video')
-  probe.preload='auto';probe.playsInline=true;probe.muted=true
-  function ready(){
-   if(done||token!==opening)return
-   const duration=probe.duration
-   if(probe.readyState<1||!probe.videoWidth||!probe.videoHeight||!Number.isFinite(duration)||duration<=0)return
-   release(true)
-   const c={url,key,name:f.name,duration,marks:read(key,[])}
-   clips.push(c)
-   try{selectClip(c)}catch{importMessage('已读取视频，但复盘初始化失败。请重启本地服务并刷新页面。')}
-  }
-  timeout=setTimeout(()=>fail('读取超时，无法取得有效画面尺寸或时长。'),20000)
-  probe.onloadedmetadata=probe.onloadeddata=probe.ondurationchange=ready
-  probe.onerror=()=>fail(probe.error?.code===4?'浏览器不支持此格式或编码，或文件已损坏。':'浏览器无法读取或解码视频。')
-  probe.src=url
- }catch{fail('无法打开本地文件或初始化播放器。')}
+ if(!f.size)return fail('文件为空或尚未下载到本机。')
+ // Retry the same bytes with a different MIME hint. No transcoding or extension change.
+ function attempt(retry){
+  importMessage((retry?'正在尝试 MOV 兼容读取 · ':'正在读取首帧 · ')+f.name)
+  try{
+   const source=retry?f.slice(0,f.size,f.type==='video/mp4'?'video/quicktime':'video/mp4'):f
+   url=URL.createObjectURL(source)
+   const v=probe=document.createElement('video')
+   v.className='importProbe';v.setAttribute('aria-hidden','true')
+   v.preload='auto';v.playsInline=true;v.muted=true;v.defaultMuted=true
+   document.body.append(v)
+   const active=()=>!done&&probe===v&&token===opening
+   function reject(reason){
+    if(!active())return
+    if(mov&&!retry){clear();attempt(true)}else fail(reason)
+   }
+   function ready(){
+    if(!active())return
+    const duration=v.duration
+    if(v.readyState<2||!v.videoWidth||!v.videoHeight||!Number.isFinite(duration)||duration<=0)return
+    const c={url,key,name:f.name,duration,marks:read(key,[])}
+    finish(true)
+    if(old){URL.revokeObjectURL(old.url);clips[clips.indexOf(old)]=c}else clips.push(c)
+    try{selectClip(c)}catch{importMessage('已解码首帧，但复盘初始化失败。请刷新后重试。')}
+   }
+   timer=setTimeout(()=>reject('等待视频首帧或有效时长超时。'),20000)
+   v.onloadeddata=v.oncanplay=v.ondurationchange=ready
+   v.onloadedmetadata=()=>{
+    if(!active())return
+    if(v.readyState<2)v.play().catch(()=>{})
+    ready()
+   }
+   v.onerror=()=>reject(v.error?.code===2?'读取中断，请检查原片是否已保存到本机。':'浏览器未能解码画面，可能不支持该编码或文件不完整。')
+   v.src=url;v.load()
+  }catch{fail('无法打开本地文件或初始化播放器。')}
+ }
+ attempt(false)
 }
-video.onerror=()=>{if(!demo()&&video.getAttribute('src'))importMessage('当前视频解码失败，请换用本机可播放的编码。')}
+video.onerror=()=>{if(!pendingImport&&!demo()&&video.getAttribute('src'))importMessage('当前视频解码失败。请用系统浏览器打开，或选择 H.264 编码的 MP4 副本。')}
 $('removeClip').onclick=()=>{
  if(demo()||!confirm('从列表移除此视频并清除本机标注与帧率设置？原文件不受影响。'))return
  try{localStorage.removeItem(clip.key);localStorage.removeItem(clip.key+'.fps')}catch{return toast('无法清除本地记录')}

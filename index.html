@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css"><script defer src="motion.js"></script><script defer src="editor.js"></script><script defer src="app.js"></script></head>
+<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=mov2"><script defer src="motion.js"></script><script defer src="editor.js"></script><script defer src="app.js?v=mov2"></script></head>
 <body>
 <header><div class="wrap bar"><button id="logo" data-page="home"><svg viewBox="0 0 40 40" width="38" height="38"><circle cx="20" cy="20" r="19" fill="#ff6025"/><g fill="none" stroke="#171819" stroke-width="2.3" transform="rotate(32 20 20)"><path d="M20 1V39M1 20H39M8 5Q24 20 8 35M32 5Q16 20 32 35"/></g></svg>DunkLab</button>
 <nav><button data-page="home">训练总览</button><button data-page="review">视频复盘</button><button data-page="stats">训练数据</button></nav>
@@ -11,6 +11,7 @@
 <section id="home">
 <div class="hero"><div class="art"></div><div class="copy"><div class="eyebrow">DUNK TRAINING LAB</div><h1>训练动作分析</h1><p>扣篮、高翻与其他训练 · 全片分析与本地剪辑</p>
 <div class="row"><button class="black pick"><i data-icon="video"></i>导入视频</button><button class="white add"><i data-icon="plus"></i>记录训练</button></div></div></div>
+<div class="fileHelp"><span>MOV 无法选择？</span><label class="fileAlt">从文件选择<input class="anyVideo" type="file" aria-label="从文件选择本地视频"></label><span>仅在本机读取</span></div>
 <div class="grid">
 <article><div class="head"><h2><i data-icon="play"></i>视频复盘</h2><button class="link" data-page="review">进入复盘 <i data-icon="arrow"></i></button></div>
 <button id="preview" data-page="review"></button>
@@ -22,6 +23,7 @@
 </section>
 <section id="review" hidden>
 <div class="head title"><h1>视频复盘</h1><button class="black pick"><i data-icon="video"></i>导入视频</button></div>
+<div class="fileHelp"><span>MOV 无法选择？</span><label class="fileAlt">从文件选择<input class="anyVideo" type="file" aria-label="从文件选择本地视频"></label><span>仅在本机读取</span></div>
 <p id="importState" class="notice" role="status" hidden></p>
 <div class="row library"><select id="clips" aria-label="视频列表"></select><button id="removeClip" class="line">删除视频</button></div>
 <article id="scanPanel">
@@ -73,7 +75,7 @@
 <section id="stats" hidden><div class="head title"><h1>训练数据</h1><button class="black add"><i data-icon="plus"></i>记录训练</button></div>
 <article id="full"></article><article id="records"></article></section>
 <footer>DunkLab &nbsp; / &nbsp; 本地训练工作台</footer></main>
-<input hidden type="file" id="file" accept="video/*,.mov,.mp4,.webm"><input hidden type="file" id="csv" accept=".csv,text/csv">
+<input hidden type="file" id="file" accept="video/*"><input hidden type="file" id="csv" accept=".csv,text/csv">
 <dialog id="entry"><form id="training"><div class="head"><h2>记录训练</h2><button type="button" class="close" aria-label="关闭">×</button></div>
 <label>训练日期<input required type="date" id="date"></label>
 <div class="pair"><label>助跑摸高 (cm)<input id="reach" type="number" min="1" max="600" step="0.1" inputmode="decimal"></label><label>原地纵跳 (cm)<input id="jump" type="number" min="0" max="300" step="0.1" inputmode="decimal"></label></div>
