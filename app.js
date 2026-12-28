@@ -590,7 +590,7 @@ function detector(v){
  const W=v.videoWidth,H=v.videoHeight
  const input=document.createElement('canvas'),ctx=input.getContext('2d')
  const patch=document.createElement('canvas')
- patch.width=patch.height=12
+ patch.width=12;patch.height=60
  const rgb=patch.getContext('2d',{willReadFrequently:true})
  let box
  function detect(model,region){
@@ -605,13 +605,25 @@ function detector(v){
  }
  // Colour changes can veto a match. Similar colours cannot prove identity.
  detect.color=r=>{
-  const side=Math.max(2,.24*r.s*H)
-  rgb.clearRect(0,0,12,12)
-  rgb.drawImage(v,r.x*H-side/2,r.y*H-side/2,side,side,0,0,12,12)
-  const pixels=rgb.getImageData(0,0,12,12).data
-  const avg=[0,0,0]
-  for(let i=0;i<pixels.length;i+=4)for(let c=0;c<3;c++)avg[c]+=pixels[i+c]
-  return avg.map(n=>n/144)
+  const p=r.points
+  const dx=(p[23].x+p[24].x-p[11].x-p[12].x)*W/2
+  const dy=(p[23].y+p[24].y-p[11].y-p[12].y)*H/2
+  rgb.clearRect(0,0,12,60)
+  const offsets=[0,-.35,-.19,.19,.35]
+  offsets.forEach((d,i)=>{
+   const side=Math.max(2,(i ? .12 : .24)*r.s*H)
+   rgb.drawImage(v,r.x*H+d*dx-side/2,r.y*H+d*dy-side/2,side,side,0,i*12,12,12)
+  })
+  const pixels=rgb.getImageData(0,0,12,60).data
+  const zones=offsets.map((_,i)=>{
+   const avg=[0,0,0]
+   for(let j=i*576;j<(i+1)*576;j+=4){
+    if(pixels[j+3]!==255)return null
+    for(let c=0;c<3;c++)avg[c]+=pixels[j+c]
+   }
+   return avg.map(n=>n/144)
+  })
+  return {center:zones[0],sides:zones.slice(1)}
  }
  return detect
 }
@@ -650,7 +662,10 @@ async function follow(v,model,detect,box,active,bar){
   const frame=await sampleFrame(v,model,detect,aim.state,active,branch.region(),
    rows=>branch.confirmCore(rows,t,detect.color))
   if(!active())return false
-  const ok=branch.add(frame.poses,t,detect.color,frame.reason,frame.verifiedModes,frame.coreOnly)
+  const ok=branch.add(frame.poses,t,detect.color,frame.reason,frame.verifiedModes,frame.coreOnly,crop=>{
+   aim.state.fullCalls=(aim.state.fullCalls||0)+1
+   return detect(model,crop)
+  })
   bar.value++
   status('Full 局部跟踪 · '+label+' · '+clock(t)+' · 已检查 '+aim.state.total+' 帧，遇到不确定时停止该方向。')
   await delay(8)
@@ -810,7 +825,11 @@ function renderTracks(){
    $('targetTools').scrollIntoView({block:'center'})
   })
  }
- for(const stop of stops)element(panel,'p',clock(stop.t)+' · '+stop.reason+'，该方向已停止。未跨过中断继续关联。','notice')
+ for(const stop of stops){
+  const note=element(panel,'div','','notice')
+  element(note,'p',clock(stop.t)+' · '+(stop.dir>0?'往片尾':'往片头')+' · '+stop.reason+'。已停止，不跨中断关联。')
+  action(note,'回看停止位置',()=>{seek(stop.t);$('stage').scrollIntoView({block:'center'})})
+ }
  if(excluded.length){
   const first=excluded.reduce((a,b)=>a.t<b.t?a:b)
   element(panel,'p','仅保留肩髋定位的时点共 '+excluded.length+' 个，首次在 '+clock(first.t)+'（'+first.joint+'位置冲突）。这些时点不提供关节角度或动作证据，前后分段判断。','notice')
@@ -824,7 +843,7 @@ function renderTracks(){
   return
  }
  if(focused&&usable<9){
-  element(panel,'p','连续跟踪不足三分之一秒，无法判断动作。请换一帧重新框选。')
+  element(panel,'p','仅连续定位 '+usable+' 个采样点，不足三分之一秒，无法判断动作。请回看停止位置，换一帧肩髋清晰、无遮挡的画面重新框选。')
   return
  }
  const coverage=element(panel,'div','','coverage')
@@ -890,6 +909,7 @@ function renderTracks(){
  if(!unsure){showTrack(tracks[0],0);return}
  const picker=document.createElement('div')
  panel.prepend(picker)
+ if(focused&&tracks[0].some(r=>r.checkColor))element(picker,'p','躯干中央颜色有变化，周围四处颜色和同帧肩髋复核一致。请逐个核对标记的画面及相邻帧，若被遮挡或不能确认是同一人，请勿确认。','notice')
  element(picker,'p',(focused?'框选帧 '+clock(session.anchor)+'。':'多人或轨迹不确定。')+'请分别查看下列骨架，核对是否始终是同一人。若有错位或换人，请重新框选。只分析确认过的连续片段。','notice')
  const select=element(picker,'select','')
  select.setAttribute('aria-label','选择目标片段')
@@ -904,12 +924,16 @@ function renderTracks(){
   tools.replaceChildren()
   const n=select.selectedIndex,a=tracks[n]
   const checks=new Set([a[0],a[Math.floor(a.length/2)],a.at(-1)])
+  for(const [i,r] of a.entries())if(r.checkColor){
+   checks.add(r)
+   checks.add(a[i+(r.t>session.anchor?-1:1)])
+  }
   if(focused)checks.add(a.find(r=>r.t===session.anchor))
   const retried=a.find(r=>r.coreOnly)||a.find(r=>r.verifiedModes)
   if(retried)checks.add(retried)
   const seen=new Set()
   for(const r of [...checks].sort((a,b)=>a.t-b.t)){
-   const label=clock(r.t)+(r.coreOnly?' · 仅肩髋':r.verifiedModes?' · 同帧复核':'')
+   const label=clock(r.t)+(r.checkColor?' · 核对衣着':r.coreOnly?' · 仅肩髋':r.verifiedModes?' · 同帧复核':'')
    const b=action(tools,label,async()=>{
     if(await inspect(r)&&tools.contains(b)){
      seen.add(r);b.classList.add('checked');b.textContent='✓ '+label

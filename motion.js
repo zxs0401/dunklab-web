@@ -33,9 +33,17 @@ const DunkMotion=(()=>{
   }
   return r
  }
+ const gapRGB=(a,b)=>a&&b?Math.hypot(...a.map((v,i)=>v-b[i])):Infinity
+ const centerRGB=a=>Array.isArray(a)?a:a?.center
+ function aligned(a,b,limit){
+  return a?.sides?.length===4&&b?.sides?.length===4&&
+   a.sides.every((zone,i)=>gapRGB(zone,b.sides[i])<limit)
+ }
  function compatible(a,b){
-  if(!a||!b)return true
-  return Math.hypot(...a.map((v,i)=>v-b[i]))<102
+  if(!a&&!b)return true
+  if(gapRGB(centerRGB(a),centerRGB(b))>=102)return false
+  if(!a?.sides&&!b?.sides)return true
+  return a?.sides?.filter((zone,i)=>gapRGB(zone,b?.sides?.[i])<102).length>=3
  }
  const required={
   dunk:[25,26,27,28,31,32],
@@ -227,7 +235,7 @@ const DunkMotion=(()=>{
      return rgb&&matchesPrevious(r)&&compatible(prev.color,rgb)&&compatible(seed.color,rgb)
     })
    }
-   function add(poses,t,color,failure,verifiedModes,coreOnly){
+   function add(poses,t,color,failure,verifiedModes,coreOnly,recheck){
     if(closed)return false
     state.total++
     const stop=reason=>{
@@ -266,10 +274,34 @@ const DunkMotion=(()=>{
     r.verifiedModes=verifiedModes
     if(!prev&&(r.s>box.h*.65||r.s<box.h*.1))return stop('框选范围与躯干比例不符')
     r.color=color?.(r)
+    if(color&&!centerRGB(r.color))return stop('无法读取躯干中央颜色')
     if(prev){
      const dt=(t-prev.t)*dir
-     if(dt<=0||dt>.14||!compatible(prev.color,r.color)||!compatible(seed.color,r.color))
-      return stop('时间或躯干颜色不连续')
+     if(!(dt>0&&dt<=.14))return stop('采样时间顺序或间隔异常')
+     const refs=[prev,seed]
+     const failed=refs.find(q=>!compatible(q.color,r.color))
+     if(failed){
+      const reason='躯干颜色与'+(failed===seed?'起点':'上一采样点')+'不一致'
+      // Only a localized central change can trigger an independent same-frame
+      // check. No re-identification across a gap, drift or nearby person.
+      if(!recheck||state.multi||coreOnly||(prev.checkColor&&!compatible(seed.color,r.color))||
+         !refs.every(q=>aligned(q.color,r.color,42))||
+         Math.hypot(r.x-prev.x-dx,r.y-prev.y-dy)>.28*prev.s||
+         Math.abs(r.s-prev.s)>.15*prev.s)return stop(reason)
+      const prior=region()
+      const alt=cropBox(r.x,r.y+r.s*.22,r.s*4.9,aspect)
+      if(Math.abs(prior.w-alt.w)+Math.abs(prior.h-alt.h)<.01)return stop(reason+'，无法取得独立裁剪')
+      const found=recheck(alt)
+      const q=found.length===1&&body(found[0],aspect,t,Math.max(16/height,.009))
+      if(!q||!matchesPrevious(q)||[11,12,23,24].some(i=>{
+       const a=q.points[i],b=r.points[i]
+       return Math.hypot((a.x-b.x)*aspect,a.y-b.y)>.10*Math.min(q.s,r.s)
+      }))return stop(reason+'，同帧复核未得到唯一且一致的肩髋')
+      const other=color(q)
+      if(!refs.every(z=>aligned(z.color,other,42))||!compatible(r.color,other))
+       return stop(reason+'，局部颜色复核不一致')
+      r.checkColor=true
+     }
      dx=.75*(r.x-prev.x);dy=.75*(r.y-prev.y)
      samples.push(r)
     }else{
