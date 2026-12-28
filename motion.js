@@ -195,6 +195,12 @@ const DunkMotion=(()=>{
    visibility:x>=0&&x<=1&&y>=0&&y<=1?visibility:0
   }))
  }
+ function candidateBox(r){
+  // Frame-height units. The rectangle guides the crop, not the identity test.
+  const h=Math.min(1,4.3*r.s),w=Math.min(1,2.6*r.s/r.aspect)
+  return {x:Math.max(0,Math.min(1-w,r.x/r.aspect-w/2)),
+   y:Math.max(0,Math.min(1-h,r.y+.22*r.s-h/2)),w,h,t:r.t,candidate:r}
+ }
  function focus(box,width,height){
   const aspect=width/height
   const cx=(box.x+box.w/2)*aspect,cy=box.y+box.h/2
@@ -245,6 +251,18 @@ const DunkMotion=(()=>{
      return stop('位置不匹配、多人靠近或交叉')
     }
     const r=hits[0]
+    if(!prev&&box.candidate){
+     const c=box.candidate
+     const limit=.22*Math.min(c.s,r.s)
+     if(t!==c.t||c.aspect!==aspect||candidates.length!==1||
+        [11,12,23,24].some(i=>{
+         const a=c.points[i],b=r.points[i]
+         return !visible(a)||!visible(b)||Math.hypot((a.x-b.x)*aspect,a.y-b.y)>limit
+        })){
+      state.ambiguous++
+      return stop('Full 未能在同一时点唯一核实所选候选的肩髋位置')
+     }
+    }
     r.verifiedModes=verifiedModes
     if(!prev&&(r.s>box.h*.65||r.s<box.h*.1))return stop('框选范围与躯干比例不符')
     r.color=color?.(r)
@@ -444,7 +462,7 @@ const DunkMotion=(()=>{
   const dt=+rows.at(-1)[0]-rows[0][0],df=+rows.at(-1)[1]-rows[0][1],rate=df*1000/dt
   return [df,dt,rate].every(Number.isFinite)?{df,dt,rate}:null
  }
- return {tracker,events,training,forceRate,visible,remap,focus,verifyFrame,needsReview,runs,findTargets,torsoMotion}
+ return {tracker,events,training,forceRate,visible,remap,focus,verifyFrame,needsReview,runs,findTargets,torsoMotion,candidateBox}
 })()
 if(typeof module!=='undefined')module.exports=DunkMotion
 

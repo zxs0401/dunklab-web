@@ -410,6 +410,7 @@ function resetSelection(){
  selection=drag=null
  $('targetLayer').hidden=$('targetRect').hidden=$('followTarget').hidden=true
  $('pickTarget').textContent='框选远景 / 多人目标'
+ $('followTarget').textContent='跟踪此人'
  $('targetHint').textContent='全片用 Lite 初筛，必要时用 Full 局部复核。选清晰帧框住一人全身后，Full 每秒采样 24 次双向跟踪，耗时较长。'
 }
 function clearPose(){
@@ -466,7 +467,11 @@ window.addEventListener('resize',()=>{if(!layer.hidden)resetSelection()})
 $('followTarget').onclick=()=>{
  if(!selection||drag)return
  const box=selection
+ if(box.candidate&&Math.abs(video.currentTime-box.t)>.035){
+  clearPose();return toast('画面已变化，请重新点选候选时间')
+ }
  cancelScan();analyze(box)
+ $('scanPanel').scrollIntoView({block:'center'})
 }
 const joints=['左膝','左肘','右膝','右肘']
 function paintPose(r,torso){
@@ -660,6 +665,7 @@ async function follow(v,model,detect,box,active,bar){
 async function analyze(box,decoder){
  if(job){cancelScan();return}
  if(demo())return
+ const alternatives=box?session?.candidates:null
  stop();clearPose();session=null;autoCuts([])
  $('samples').replaceChildren()
  // Preserve the element that actually decoded a frame, including its playback permission.
@@ -684,7 +690,7 @@ async function analyze(box,decoder){
   const detect=detector(v)
   if(box){
    const result=await follow(v,model,detect,box,active,bar)
-   if(active()){session=result;renderTracks()}
+   if(active()){result.candidates=alternatives;session=result;renderTracks()}
    return
   }
   const track=DunkMotion.tracker(v.videoWidth/v.videoHeight)
@@ -705,7 +711,7 @@ async function analyze(box,decoder){
   }
   // Sparse search only after the full scan. Keep candidate frames independent.
   if(!track.tracks.some(a=>a.length>=5)){
-   track.candidates=[]
+   track.candidates=track.tracks.map(a=>a[Math.floor(a.length/2)]).slice(0,8)
    const steps=Math.min(6,Math.ceil(duration*2))
    bar.max=steps;bar.value=0
    for(let i=0;i<steps;i++){
@@ -715,7 +721,7 @@ async function analyze(box,decoder){
     if(!await decoded(v,active))return
     if(Math.abs(v.currentTime-t)>.035)continue
     const found=DunkMotion.findTargets(crop=>detect(model,crop),v.videoWidth,v.videoHeight,t)
-    track.candidates.push(...found)
+    for(const r of found)if(!track.candidates.some(q=>q.t===r.t&&q.x===r.x))track.candidates.push(r)
     bar.value=i+1
     await delay(10)
     if(!active())return
@@ -769,11 +775,12 @@ function evidence(parent,rows){
  for(const r of new Set(rows))action(wrap,clock(r.t),()=>inspect(r))
 }
 function renderTracks(){
- const {tracks,total,multi,usable,ambiguous,rejected,focused,stops=[],excluded=[]}=session
+ const {total,multi,usable,ambiguous,rejected,focused,stops=[],excluded=[]}=session
+ const tracks=focused?session.tracks:session.tracks.filter(a=>a.length>=5)
  const panel=$('samples')
  panel.replaceChildren()
  const mode=$('mode').value
- const unsure=focused||multi>0||tracks.length>1||ambiguous>0||rejected>0||session.verified||session.conflicts
+ const unsure=focused||multi>0||session.tracks.length>1||ambiguous>0||rejected>0||session.verified||session.conflicts
  const candidates=session.candidates||[]
  const longestRun=a=>DunkMotion.runs(a,mode).reduce((n,g)=>Math.max(n,g.length),0)
  const sizes=tracks.map(longestRun)
@@ -783,13 +790,24 @@ function renderTracks(){
   (session.retries?'同帧复核 '+session.retries+' 次，双尺度结果一致且关键点可用 '+(session.verified||0)+' 次。':'')+
   (multi?'检测到多人（'+multi+' 帧）。':'')+(ambiguous?'已排除位置重叠或匹配不明的候选。':'')+
   (rejected?'已排除过小、遮挡或结构异常的骨架。':'')+
-  (candidates.length?'分区找到 '+candidates.length+' 个候选画面，请在动作报告中选人。':
+  (candidates.length&&(!focused||usable<9)?'找到 '+candidates.length+' 个候选位置，请在动作报告中选人。':
    !tracks.length?'无法判断。可在清晰帧重新框选。':unsure?'请在动作报告中核对目标身份。':'请回看骨架核对目标。'))
  if(candidates.length){
-  element(panel,'p','局部画面中的候选仅供定位。点时间查看骨架，然后点「框选远景 / 多人目标」，框住一人全身并点「跟踪此人」。不同时间的候选可能是不同的人。','notice')
-  const list=element(panel,'div','','evidence')
-  for(const r of candidates)action(list,clock(r.t)+' · 距左 '+Math.round(r.x/r.aspect*100)+'%',async()=>{
-   if(await inspect(r,true))$('targetHint').textContent='请在上方原画面框选目标。候选位置只用于定位，未确认身份。'
+  const choices=focused?element(panel,'details',''):panel
+  if(focused){
+   element(choices,'summary','换一个候选重新跟踪')
+   choices.open=usable<9
+  }
+  element(choices,'p','点一个时间查看骨架，确认是你后点「确认目标并双向跟踪」。每次只从所选画面开始，其他候选不参与拼接。','notice')
+  const list=element(choices,'div','','evidence')
+  for(const r of [...candidates].sort((a,b)=>a.t-b.t))action(list,clock(r.t)+' · 距左 '+Math.round(r.x/r.aspect*100)+'%',async()=>{
+   if(!await inspect(r,true)||!list.isConnected)return
+   if(Math.abs(video.currentTime-r.t)>.035){clearPose();return toast('无法准确定位，请换一个时间')}
+   selection=DunkMotion.candidateBox(r)
+   $('followTarget').textContent='确认目标并双向跟踪'
+   $('followTarget').hidden=false
+   $('targetHint').textContent=clock(r.t)+' · 请核对下方骨架。位置不对可换候选或在原画面手动框选。'
+   $('targetTools').scrollIntoView({block:'center'})
   })
  }
  for(const stop of stops)element(panel,'p',clock(stop.t)+' · '+stop.reason+'，该方向已停止。未跨过中断继续关联。','notice')
@@ -798,6 +816,10 @@ function renderTracks(){
   element(panel,'p','仅保留肩髋定位的时点共 '+excluded.length+' 个，首次在 '+clock(first.t)+'（'+first.joint+'位置冲突）。这些时点不提供关节角度或动作证据，前后分段判断。','notice')
  }
  if(!tracks.length){
+  if(candidates.length){
+   element(panel,'p','暂时只有零散定位，无法判断动作。请选肩髋清晰、与旁人分开的时点开始跟踪。')
+   return
+  }
   element(panel,'p','没有可分辨的连续目标。'+(ambiguous?'目标重叠或身份不明确。':rejected?'有候选，但未通过躯干可见度、大小或骨架结构检查。':focused?'':'全景未检出可用人体。')+'请在肩髋清晰、人物分开的画面框选一人全身。无法判断动作阶段。')
   return
  }
