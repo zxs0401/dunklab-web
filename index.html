@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=plan1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=plan1"></script></head>
+<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=plan1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=plan2"></script></head>
 <body>
 <header><div class="wrap bar"><button id="logo" data-page="home"><svg viewBox="0 0 40 40" width="38" height="38"><circle cx="20" cy="20" r="19" fill="#ff6025"/><g fill="none" stroke="#171819" stroke-width="2.3" transform="rotate(32 20 20)"><path d="M20 1V39M1 20H39M8 5Q24 20 8 35M32 5Q16 20 32 35"/></g></svg>DunkLab</button>
 <nav><button data-page="home">训练总览</button><button data-page="plan">训练计划</button><button data-page="review">视频复盘</button><button data-page="stats">训练数据</button></nav>
@@ -39,7 +39,7 @@
 <article><details id="planSetup"><summary>循环设置与参考重量</summary>
 <form id="cycleForm">
 <label>今天处于循环的哪一天？<select id="cycleStart"></select></label>
-<label>训练状态<select id="cycleLevel"><option value="light">恢复 / 精简（默认）</option><option value="normal">已适合恢复常规训练</option></select></label>
+<label>训练状态<select id="cycleLevel"><option value="light">恢复 / 精简</option><option value="normal">常规课表</option></select></label>
 <div class="pair"><label>高翻 kg<input id="kgClean" type="number" min="0" max="500" step="any" placeholder="选填"></label><label>全蹲 A kg<input id="kgA" type="number" min="0" max="500" step="any" placeholder="选填"></label><label>全蹲 B kg<input id="kgB" type="number" min="0" max="500" step="any" placeholder="选填"></label></div>
 <p class="muted">重量仅作常规日参考，不自动加重。更改周期不改写已保存的训练日志。</p>
 <button class="black">保存设置</button></form></details></article>

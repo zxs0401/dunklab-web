@@ -1331,7 +1331,7 @@ const lightTasks=[
 let planDate=today(),viewDay=0
 let planner=read(planKey,null)
 if(!planner?.anchor||!planner.logs||!planner.checks){
- planner={anchor:planDate,level:'light',weights:{},logs:{},checks:{}}
+ planner={anchor:planDate,level:'normal',weights:{},logs:{},checks:{}}
  try{localStorage.setItem(planKey,JSON.stringify(planner))}catch{toast('本机存储不可用，计划暂时仅可预览')}
 }
 function cycleIndex(date,state=planner){
