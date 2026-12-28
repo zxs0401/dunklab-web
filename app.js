@@ -515,7 +515,7 @@ function paintPose(r,torso){
 const modelPromises=new Map()
 const fullPath=new URL('vendor/pose_landmarker_full.task',document.baseURI).href
 let fullBuffer=null
-fetch(fullPath,{method:'HEAD',cache:'no-store'}).then(r=>{
+if(location.protocol==='http:')fetch(fullPath,{method:'HEAD',cache:'no-store'}).then(r=>{
  if(!r.ok)$('fullLocal').hidden=false
 }).catch(()=>{$('fullLocal').hidden=false})
 $('chooseFull').onclick=()=>{
@@ -547,21 +547,144 @@ $('fullPicker').onchange=async e=>{
   note.textContent='本地 Full 校验或加载失败，请检查浏览器和设备内存。'
  }finally{$('chooseFull').disabled=false}
 }
+const assets={
+ lite:[5777746,'59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a'],
+ full:[9398198,'4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad'],
+ simd:[9574032,'f00ec4731faa23b3e714d00e88d4d10e2df5c0a427d3a2b4ae6e3526fdd14ef7'],
+ basic:[9448638,'3821ea9b1f7fb8c549ef2a064ef5c85750bf375c545a49fd6eea0df44a95f1f4']
+}
+let wasmURL,preparing=false,modelQueue=Promise.resolve()
+const downloads=new Map(),readyModels=new Set(),temporaryAssets=new Set()
+function modelNote(text){
+ for(const el of document.querySelectorAll('.modelState')){
+  el.hidden=false;el.textContent=text
+ }
+}
+async function readAsset(key,url,signal,report){
+ const [size,hash]=assets[key]
+ const valid=async bytes=>{
+  if(bytes.byteLength!==size)return false
+  if(!globalThis.crypto?.subtle)return false
+  const digest=await crypto.subtle.digest('SHA-256',bytes)
+  return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')===hash
+ }
+ let cache
+ try{
+  cache=await caches.open('dunklab-models-v1')
+  const hit=await cache.match(url)
+  if(hit){
+   const bytes=await hit.arrayBuffer()
+   if(await valid(bytes)){report(size,'缓存');return bytes}
+   await cache.delete(url)
+  }
+ }catch{cache=null}
+ const res=await fetch(url,{signal,cache:'no-cache'})
+ if(!res.ok)throw Error('HTTP '+res.status)
+ let bytes
+ if(res.body?.getReader){
+  const reader=res.body.getReader()
+  bytes=new Uint8Array(size)
+  let offset=0
+  for(;;){
+   const {value,done}=await reader.read()
+   if(done)break
+   if(offset+value.length>size){await reader.cancel();throw Error('size')}
+   bytes.set(value,offset);offset+=value.length;report(offset)
+  }
+  if(offset!==size)throw Error('size')
+ }else bytes=new Uint8Array(await res.arrayBuffer())
+ if(!await valid(bytes))throw Error('integrity')
+ let saved=false
+ if(cache)try{await cache.put(url,new Response(bytes));saved=true}catch{}
+ report(size,saved?'已缓存':'仅本页')
+ return bytes
+}
 function getModel(variant='lite'){
  if(variant!=='lite'&&variant!=='full')throw Error('variant')
  if(modelPromises.has(variant))return modelPromises.get(variant)
- const loading=(async()=>{
+ const controller=new AbortController()
+ const {signal}=controller
+ downloads.set(variant,controller)
+ const loading=modelQueue.then(async()=>{
+  if(signal.aborted)throw Error('cancel')
+  const name=variant==='lite'?'Lite':'Full',start=performance.now()
+  const elapsed=()=>((performance.now()-start)/1000).toFixed(1)+' 秒'
+  modelNote(name+' · 正在打开识别组件…')
   const {FilesetResolver,PoseLandmarker}=await import('./vendor/vision_bundle.mjs')
   const files=await FilesetResolver.forVisionTasks(new URL('vendor/wasm',document.baseURI).href)
-  const source=variant==='full'&&fullBuffer?{modelAssetBuffer:new Uint8Array(fullBuffer.slice(0))}:
-   {modelAssetPath:variant==='full'?fullPath:new URL('vendor/pose_landmarker_lite.task',document.baseURI).href}
-  return PoseLandmarker.createFromOptions(files,{
-   baseOptions:{...source,delegate:'CPU'},
+  // Older local servers can restrict blob fetches. Keep the original WASM
+  // loader path there instead of failing after downloading the runtime.
+  if(!wasmURL){
+   const test=URL.createObjectURL(new Blob(['ok']))
+   try{if(await (await fetch(test)).text()!=='ok')throw Error('blob')}
+   catch{wasmURL=files.wasmBinaryPath;temporaryAssets.add('runtime')}
+   finally{URL.revokeObjectURL(test)}
+  }
+  const manual=variant==='full'&&fullBuffer
+  const wasmKey=files.wasmBinaryPath.includes('nosimd')?'basic':'simd'
+  const total=(wasmURL?0:assets[wasmKey][0])+(manual?0:assets[variant][0])
+  const sizes={},sources={}
+  let last=0
+  const read=(key,url)=>readAsset(key,url,signal,(n,source)=>{
+   sizes[key]=n
+   if(source){
+    sources[key]=source
+    if(source==='仅本页')temporaryAssets.add(key)
+    else temporaryAssets.delete(key)
+   }
+   if(signal.aborted||(!source&&performance.now()-last<150))return
+   last=performance.now()
+   const loaded=Object.values(sizes).reduce((a,b)=>a+b,0)
+   modelNote(name+' · 读取资源 '+(loaded/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB · '+elapsed())
+  })
+  const [binary,weights]=await Promise.all([
+   wasmURL?null:read(wasmKey,files.wasmBinaryPath),
+   manual?fullBuffer.slice(0):read(variant,variant==='full'?fullPath:new URL('vendor/pose_landmarker_lite.task',document.baseURI).href)
+  ])
+  if(signal.aborted)throw Error('cancel')
+  if(binary)wasmURL=URL.createObjectURL(new Blob([binary],{type:'application/wasm'}))
+  const source=[...new Set(Object.values(sources))].join(' / ')||'本机'
+  const init=performance.now()
+  modelNote(name+' · '+source+' · 正在初始化…')
+  const model=await PoseLandmarker.createFromOptions({...files,wasmBinaryPath:wasmURL},{
+   baseOptions:{modelAssetBuffer:new Uint8Array(weights),delegate:'CPU'},
    runningMode:'IMAGE',numPoses:5,minPoseDetectionConfidence:.6,minPosePresenceConfidence:.6
   })
- })().catch(err=>{modelPromises.delete(variant);throw Error(variant,{cause:err})})
+  if(signal.aborted){model.close();throw Error('cancel')}
+  readyModels.add(variant)
+  modelNote(name+' 就绪 · '+source+' · 读取 '+((init-start)/1000).toFixed(1)+' 秒 · 初始化 '+((performance.now()-init)/1000).toFixed(1)+' 秒')
+  return model
+ }).catch(err=>{
+  if(!signal.aborted)modelNote((err.message==='integrity'||err.message==='size')?'资源校验失败，请刷新重试。':'模型加载失败，请检查网络或切换到系统浏览器重试。')
+  controller.abort()
+  if(modelPromises.get(variant)===loading)modelPromises.delete(variant)
+  throw Error(variant,{cause:err})
+ }).finally(()=>{if(downloads.get(variant)===controller)downloads.delete(variant)})
+ modelQueue=loading.catch(()=>{})
  modelPromises.set(variant,loading)
  return loading
+}
+function stopDownloads(){
+ for(const [variant,c] of downloads){
+  if(readyModels.has(variant))continue
+  c.abort();modelPromises.delete(variant)
+  modelNote('已取消加载，已完成的缓存仍可复用。')
+ }
+}
+$('warmModels').onclick=async()=>{
+ if(job)return toast('分析进行中，当前任务会按需加载模型')
+ if(preparing){preparing=false;stopDownloads();return}
+ preparing=true
+ $('warmModels').textContent='取消预加载'
+ try{
+  await getModel('lite')
+  if(!preparing||job)return
+  await getModel('full')
+  if(preparing)modelNote('Lite 和 Full 已就绪，本页可以直接分析。'+(temporaryAssets.size?'部分资源未能保存，刷新后可能重新下载。':'浏览器清理缓存后需重新加载。'))
+ }catch{}finally{
+  preparing=false
+  $('warmModels').textContent=readyModels.size===2?'模型已就绪':'提前加载模型'
+ }
 }
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 function status(s){$('motion').textContent=s}
@@ -573,6 +696,7 @@ function finishJob(){
 }
 function cancelScan(){
  if(!job)return
+ if(!preparing)stopDownloads()
  job.release()
  finishJob()
  status('已取消，未生成本次报告。可重新分析全片。')
@@ -691,7 +815,7 @@ async function analyze(box,decoder){
   $('progress').after(v)
   if(v.currentTime!==0||v.seeking)v.currentTime=0
  }
- const task=job={release(){v.pause();v.removeAttribute('src');v.load();v.remove()}}
+ const task=job={start:performance.now(),release(){v.pause();v.removeAttribute('src');v.load();v.remove()}}
  const active=()=>job===task
  const bar=$('progress')
  bar.hidden=false;bar.removeAttribute('value')
@@ -700,6 +824,7 @@ async function analyze(box,decoder){
  try{
   const model=await getModel(box?'full':'lite')
   if(!active())return
+  task.start=performance.now()
   status('正在解码视频…')
   if(!await decoded(v,active))return
   const detect=detector(v)
@@ -747,7 +872,7 @@ async function analyze(box,decoder){
  }catch(err){
   if(active()){
    session=null;$('samples').replaceChildren()
-   if(err.message==='full'&&!fullBuffer)$('fullLocal').hidden=false
+   if(err.message==='full'&&!fullBuffer&&location.protocol==='http:')$('fullLocal').hidden=false
    const reason=err.message==='decode'?'视频解码中断，请检查编码。':err.message==='full'?
     '本地 Full 复核失败，请检查模型文件、本地服务版本与设备内存。未用 Lite 代替复核。':
     '本机识别失败，请检查本地 HTTP 打开方式、模型及 WebAssembly 支持。'
@@ -800,7 +925,8 @@ function renderTracks(){
  const longestRun=a=>DunkMotion.runs(a,mode).reduce((n,g)=>Math.max(n,g.length),0)
  const sizes=tracks.map(longestRun)
  const best=tracks.reduce((n,a,i)=>sizes[i]>sizes[n]||sizes[i]===sizes[n]&&a.length>tracks[n].length?i:n,0)
- status((focused?'Full 局部跟踪结束 · 24':'Lite 已扫描全片 · 约 12')+' 次采样/秒 · '+total+' 个时点中 '+usable+' 个可定位躯干。'+
+ if(job)session.scanSeconds=((performance.now()-job.start)/1000).toFixed(1)
+ status((focused?'Full 局部跟踪结束 · 24':'Lite 已扫描全片 · 约 12')+' 次采样/秒 · '+(session.scanSeconds?'扫描用时 '+session.scanSeconds+' 秒（含中途复核） · ':'')+total+' 个时点中 '+usable+' 个可定位躯干。'+
   (session.fullCalls?'Full 局部推理 '+session.fullCalls+' 次。':'')+
   (session.retries?'同帧复核 '+session.retries+' 次，双尺度结果一致且关键点可用 '+(session.verified||0)+' 次。':'')+
   (multi?'检测到多人（'+multi+' 帧）。':'')+(ambiguous?'已排除位置重叠或匹配不明的候选。':'')+
