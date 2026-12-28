@@ -227,4 +227,5 @@ summary{cursor:pointer}
 .fileAlt:focus-within{outline:2px solid #ff6025}
 .fileAlt input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 #importState{overflow-wrap:anywhere}
-.importProbe{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+.importProbe{display:block;width:100%;height:clamp(120px,23vh,230px);background:#141414;object-fit:contain;border-radius:12px;margin:10px auto}
+#importActions .row{flex-wrap:wrap;gap:8px}

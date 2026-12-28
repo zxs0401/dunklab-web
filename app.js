@@ -217,7 +217,7 @@ function preview(){
  $('clipNote').textContent=clip.marks.length+' 个标注'
 }
 let pendingImport=null
-function selectClip(c){
+function selectClip(c,decoder){
  pendingImport?.()
  $('importState').hidden=true
  opening++;stop();cancelScan();clearPose();clip=c;session=null;resetEditor();$('samples').replaceChildren()
@@ -238,7 +238,7 @@ function selectClip(c){
   $('scan').textContent='重新分析全片'
  }else{
   $('manual').open=false
-  analyze()
+  analyze(null,decoder)
  }
 }
 $('clips').onchange=()=>selectClip(clips[+$('clips').value])
@@ -263,12 +263,16 @@ function importVideo(e){
  const key='dunk.clip.'+JSON.stringify([f.name,f.size,f.lastModified])
  const old=clips.find(c=>c.key===key)
  if(old&&!video.error){selectClip(old);return}
- let url,probe,timer,done=false
+ let url,probe,timer,poll,done=false
  function clear(keep=false){
-  clearTimeout(timer)
+  clearTimeout(timer);clearInterval(poll)
+  $('unlockClip').onclick=$('abortImport').onclick=null
+  $('importActions').hidden=true
   if(probe){
-   probe.onloadedmetadata=probe.onloadeddata=probe.oncanplay=probe.ondurationchange=probe.onerror=null
-   probe.pause();probe.removeAttribute('src');probe.load();probe.remove();probe=null
+   probe.onloadedmetadata=probe.onloadeddata=probe.oncanplay=probe.ondurationchange=probe.onerror=probe.onplaying=probe.onseeked=null
+   probe.pause()
+   if(!keep){probe.removeAttribute('src');probe.load();probe.remove()}
+   probe=null
   }
   if(url&&!keep)URL.revokeObjectURL(url)
   url=null
@@ -290,10 +294,13 @@ function importVideo(e){
    const source=retry?f.slice(0,f.size,f.type==='video/mp4'?'video/quicktime':'video/mp4'):f
    url=URL.createObjectURL(source)
    const v=probe=document.createElement('video')
-   v.className='importProbe';v.setAttribute('aria-hidden','true')
+   v.className='importProbe';v.setAttribute('aria-label','本机视频预览')
    v.preload='auto';v.playsInline=true;v.muted=true;v.defaultMuted=true
-   document.body.append(v)
+   v.setAttribute('webkit-playsinline','')
+   $('importActions').hidden=false
+   $('importActions').after(v)
    const active=()=>!done&&probe===v&&token===opening
+   $('abortImport').onclick=()=>{if(active()){finish();importMessage('已取消导入，未更改当前视频。')}}
    function reject(reason){
     if(!active())return
     if(mov&&!retry){clear();attempt(true)}else fail(reason)
@@ -305,17 +312,39 @@ function importVideo(e){
     const c={url,key,name:f.name,duration,marks:read(key,[])}
     finish(true)
     if(old){URL.revokeObjectURL(old.url);clips[clips.indexOf(old)]=c}else clips.push(c)
-    try{selectClip(c)}catch{importMessage('已解码首帧，但复盘初始化失败。请刷新后重试。')}
+    try{selectClip(c,v)}catch{v.remove();importMessage('已解码首帧，但复盘初始化失败。请刷新后重试。')}
    }
-   timer=setTimeout(()=>reject('等待视频首帧或有效时长超时。'),20000)
-   v.onloadeddata=v.oncanplay=v.ondurationchange=ready
-   v.onloadedmetadata=()=>{
+   function missing(){
+    if(v.readyState===0)return '尚未读到视频信息'
+    if(!Number.isFinite(v.duration)||v.duration<=0)return '未取得有效时长'
+    if(!v.videoWidth||!v.videoHeight)return '已取得时长，但未识别出视频画面尺寸'
+    return '已读取 '+v.videoWidth+'×'+v.videoHeight+' · '+clock(v.duration)+'，等待首帧'
+   }
+   function arm(){
+    clearTimeout(timer)
+    timer=setTimeout(()=>{ready();if(active())reject(missing()+'超时。')},25000)
+   }
+   function start(){
     if(!active())return
-    if(v.readyState<2)v.play().catch(()=>{})
-    ready()
+    arm()
+    importMessage(f.name+' · '+missing()+'…')
+    v.play().then(ready).catch(err=>{
+     if(!active())return
+     if(err.name==='NotSupportedError')return reject('当前浏览器无法播放这个视频。')
+     importMessage(f.name+' · '+missing()+'。'+(err.name==='NotAllowedError'?'自动播放受限，请点按播放并分析。':'播放未启动，请点按播放重试。'))
+    })
    }
+   $('unlockClip').onclick=start
+   v.onloadeddata=v.oncanplay=v.ondurationchange=v.onplaying=v.onseeked=ready
+   v.onloadedmetadata=()=>{
+    ready()
+    if(!active())return
+    if(v.readyState<2&&v.duration>.1&&!v.currentTime)v.currentTime=.05
+    start()
+   }
+   poll=setInterval(ready,250)
    v.onerror=()=>reject(v.error?.code===2?'读取中断，请检查原片是否已保存到本机。':'浏览器未能解码画面，可能不支持该编码或文件不完整。')
-   v.src=url;v.load()
+   v.src=url;v.load();start()
   }catch{fail('无法打开本地文件或初始化播放器。')}
  }
  attempt(false)
@@ -628,14 +657,20 @@ async function follow(v,model,detect,box,active,bar){
  for(let i=1;i<=before;i++)if(!await stepAt(back,anchor-i/rate,'向前'))break
  return aim.finish(back)
 }
-async function analyze(box){
+async function analyze(box,decoder){
  if(job){cancelScan();return}
  if(demo())return
  stop();clearPose();session=null;autoCuts([])
  $('samples').replaceChildren()
- const v=document.createElement('video')
- v.muted=true;v.playsInline=true;v.preload='auto';v.src=clip.url
- const task=job={release(){v.removeAttribute('src');v.load()}}
+ // Preserve the element that actually decoded a frame, including its playback permission.
+ const v=decoder||document.createElement('video')
+ if(!decoder){
+  v.muted=true;v.playsInline=true;v.preload='auto';v.src=clip.url
+ }else{
+  $('progress').after(v)
+  if(v.currentTime!==0||v.seeking)v.currentTime=0
+ }
+ const task=job={release(){v.pause();v.removeAttribute('src');v.load();v.remove()}}
  const active=()=>job===task
  const bar=$('progress')
  bar.hidden=false;bar.removeAttribute('value')
