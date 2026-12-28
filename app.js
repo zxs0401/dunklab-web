@@ -28,7 +28,8 @@ let page='home'
 function show(p){
  if(p!=='review'&&plateJob)resetPlate()
  stop();if(p!=='review'){editTask?.abort();$('output').pause()}page=p
- for(const id of ['home','review','stats'])$(id).hidden=id!==p
+ for(const id of ['home','review','stats','plan'])$(id).hidden=id!==p
+ if(p==='plan'||p==='home')refreshDay()
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p))
  window.scrollTo(0,0);if(p!=='review')renderData()
 }
@@ -1301,6 +1302,195 @@ $('ratePlot').onclick=e=>{
  const fraction=Math.min(1,Math.max(0,((e.clientX-b.left)*720/b.width-74)/616))
  seek(a[Math.round(fraction*(a.length-1))].t)
 }
+// Training plans use local calendar dates, independent of clip and pose state.
+const planKey='dunk.plan.v1'
+const dayPlus=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10)
+const upper=['上肢＋核心','上肢','40–50 分钟',[
+ ['动态热身','8 分钟'],['推举','3 × 6'],['引体向上或辅助引体','3 × 5'],['胸托划船','3 × 8'],['死虫式','2 × 8 / 侧'],['侧桥','2 × 20 秒 / 侧']]]
+const rest=['休息','休息','不补课',[['休息与恢复','不安排负重或跳跃'],['记录恢复感受','睡前回顾']]]
+const cycle=[
+ ['高翻＋下肢力量 A','下肢 A','40–50 分钟',[['动态热身','10 分钟'],['膝上悬垂高翻','4 × 2','kgClean'],['全蹲','3 × 4','kgA'],['保加利亚分腿蹲','2 × 6 / 侧']]],
+ upper,
+ ['助跑技术＋扣篮','助跑','30–40 分钟',[['动态热身','15 分钟'],['Pogo 踝跳','2 × 15'],['倒数第二步专项','3 × 3'],['三步助跑摸高','3 × 2'],['全程助跑摸高','2 × 2'],['正式扣篮','8–10 次']]],
+ rest,
+ ['下肢力量 B＋后链','下肢 B','45–55 分钟',[['动态热身','10 分钟'],['全蹲','3 × 3','kgB'],['臀推','2 × 8'],['腿弯举','2 × 8'],['提踵','2 × 12']]],
+ upper,
+ ['摸高＋扣篮＋增强式训练','摸高','35–45 分钟',[['动态热身','15 分钟'],['助跑制动练习','3 × 2'],['助跑摸高','3 × 2'],['扣篮','6 次'],['低箱跳，走下箱','2 × 3']]],
+ rest
+]
+const lightTasks=[
+ [['动态热身','8 分钟'],['徒手髋铰链练习','2 × 6'],['徒手分腿蹲','2 × 5 / 侧']],
+ [['轻松热身','8 分钟'],['轻阻力胸托划船','2 × 8'],['死虫式','2 × 6 / 侧']],
+ [['动态热身','10 分钟'],['倒数第二步走位','2 × 3'],['三步助跑到定点停步','2 × 2，不起跳']],
+ rest[3],
+ [['轻松热身','8 分钟'],['徒手臀桥','2 × 8'],['徒手提踵','2 × 10']],
+ null,
+ [['动态热身','10 分钟'],['助跑节奏走位','2 × 3'],['定点停步','2 × 2，不起跳']],
+ rest[3]
+]
+let planDate=today(),viewDay=0
+let planner=read(planKey,null)
+if(!planner?.anchor||!planner.logs||!planner.checks){
+ planner={anchor:planDate,level:'light',weights:{},logs:{},checks:{}}
+ try{localStorage.setItem(planKey,JSON.stringify(planner))}catch{toast('本机存储不可用，计划暂时仅可预览')}
+}
+function cycleIndex(date,state=planner){
+ const days=Math.round((Date.parse(date)-Date.parse(state.anchor))/86400000)
+ return (days%8+8)%8
+}
+function adjustNext(date,logs){
+ const prev=dayPlus(date,-1),f=logs[prev]
+ if(!f){
+  const last=Object.keys(logs).filter(d=>d<date).sort().at(-1)
+  if(last&&logs[last].discomfort===3)return {level:2,why:'最近一次记录有疼痛，尚无更新。请先评估恢复状态。'}
+  return {level:0,why:'尚无前一天的反馈，按基础安排。'}
+ }
+ const notes=(f.note||'').replace(/没有疼痛|没有不适|不疼|无疼痛|不痛|无痛/g,'')
+ if(f.discomfort>=3||/疼|刺痛|锐痛|麻木|受伤|扭伤|腰痛|膝痛|加重/.test(notes))
+  return {level:2,why:'反馈包含疼痛或风险提示。暂停训练，先评估症状；如持续或加重请寻求专业评估。'}
+ if(f.discomfort>=2||f.effort>=9||f.fatigue===2&&f.morning===2)
+  return {level:2,why:'明显不适、用力很高或恢复差且疲劳重，安排休息，不补课。'}
+ const reasons=[]
+ if(f.effort>=8)reasons.push('主观用力较高')
+ if(f.fatigue===2)reasons.push('疲劳较重')
+ if(f.discomfort===1)reasons.push('仍有酸胀')
+ if(f.morning===2)reasons.push('晨起恢复差')
+ if(f.completion==='part')reasons.push('仅部分完成')
+ if(/很累|吃力|睡不好|腿沉|不稳/.test(notes))reasons.push('备注提示疲劳或不稳')
+ // Compare only chronological pairs. Never predict from a missing next day.
+ const near=[]
+ for(const [d,p] of Object.entries(logs)){
+  const next=dayPlus(d,1)
+  if(next>prev||!logs[next]||p.kind!==f.kind||p.completion!==f.completion||!f.effort)continue
+  const dist=Math.abs(f.effort-p.effort)/2+Math.abs(f.fatigue-p.fatigue)+Math.abs(f.discomfort-p.discomfort)+Math.abs(f.morning-p.morning)
+  if(dist<=2)near.push({dist,bad:logs[next].morning===2})
+ }
+ const sample=near.sort((a,b)=>a.dist-b.dist).slice(0,5)
+ const bad=sample.filter(p=>p.bad).length
+ if(sample.length>=3&&bad>sample.length/2)reasons.push('相似训练后常恢复不佳')
+ const evidence=sample.length>=3?' 相似记录 '+sample.length+' 次，其中 '+bad+' 次次晨恢复差。':' 相似记录不足 3 次，仅使用规则。'
+ return {level:reasons.length?1:0,why:(reasons.length?reasons.join('、')+'，建议精简。':'维持原安排，不额外增加训练量。')+evidence}
+}
+function dayPlan(date,state=planner){
+ const i=cycleIndex(date,state),[name,kind,time,full]=cycle[i]
+ const a=adjustNext(date,state.logs),off=cycle[i]===rest||a.level===2
+ const light=!off&&(a.level===1||state.level!=='normal')
+ const tasks=off?rest[3]:light?lightTasks[i]||lightTasks[1]:full
+ const title=off?'休息与恢复':light?['下肢 A · 徒手练习','上肢与核心','助跑步法','休息','后链 · 徒手练习','上肢与核心','助跑制动步法'][i]:name
+ return {i,title,kind,badge:off?'休息日':light?'精简 · 约 20 分钟':time,
+  why:(off&&cycle[i]!==rest?'原定'+name+'。':'')+(cycle[i]===rest&&a.level<2?'保留固定休息日，不顺延补课。':a.why)+(light&&state.level!=='normal'?' 当前为恢复模式，可在循环设置中修改。':''),
+  tasks:tasks.map(([label,dose,key])=>[label,key&&state.weights[key]?state.weights[key]+' kg · '+dose:dose])}
+}
+function savePlan(next){
+ if(!write(planKey,next))return false
+ planner=next;return true
+}
+function renderPlan(){
+ const date=dayPlus(planDate,viewDay),p=dayPlan(date)
+ $('planHome').textContent=dayPlan(planDate).title+' · '+dayPlan(planDate).badge
+ $('cycleDays').replaceChildren()
+ for(let n=0;n<8;n++){
+  const d=dayPlus(planDate,n),q=dayPlan(d)
+  const b=action($('cycleDays'),'',()=>{viewDay=n;renderPlan()},'')
+  b.setAttribute('aria-pressed',String(n===viewDay))
+  element(b,'small',n===0?'今天':n===1?'明天':d.slice(5).replace('-','/'))
+  element(b,'span',q.badge==='休息日'?'休息':q.kind)
+ }
+ $('planDate').textContent=date+' · 第 '+(p.i+1)+' / 8 天'
+ $('planBadge').textContent=p.badge
+ $('planTitle').textContent=p.title
+ $('planReason').textContent=p.why
+ $('basePlan').hidden=cycle[p.i]===rest||p.title===cycle[p.i][0]
+ $('basePlan').open=false
+ $('baseList').replaceChildren()
+ element($('baseList'),'p',cycle[p.i][0]+' · '+cycle[p.i][2]+'（仅供对照）','muted')
+ for(const [label,dose] of cycle[p.i][3])element($('baseList'),'div',label+' · '+dose)
+ $('planTasks').replaceChildren()
+ const done=planner.checks[date]||[]
+ p.tasks.forEach(([name,dose])=>{
+  const label=element($('planTasks'),'label',''),input=element(label,'input','')
+  input.type='checkbox';input.checked=done.includes(name);input.disabled=!!viewDay
+  input.onchange=()=>{
+   if(today()!==date){refreshDay();return}
+   const list=input.checked?[...done,name]:done.filter(x=>x!==name)
+   if(savePlan({...planner,checks:{...planner.checks,[date]:list}}))renderPlan()
+   else input.checked=!input.checked
+  }
+  element(label,'span',name);element(label,'small',dose)
+ })
+ $('planCount').textContent=viewDay?'预览 · 当天可勾选':'完成 '+p.tasks.filter(([n])=>done.includes(n)).length+' / '+p.tasks.length
+ $('planCheck').textContent=viewDay?'回到今天':'填写训练感受 ↓'
+ const tomorrow=dayPlan(dayPlus(planDate,1)),panel=$('nextPlan')
+ panel.replaceChildren()
+ element(panel,'strong','明天 · '+tomorrow.title)
+ element(panel,'p',tomorrow.why)
+ action(panel,'查看明天的安排',()=>{viewDay=1;renderPlan();$('dayCard').scrollIntoView({block:'center'})},'link')
+ const entries=Object.entries(planner.logs).sort(([a],[b])=>b.localeCompare(a))
+ $('logCount').textContent='· '+entries.length+' 天'
+ $('planHistory').replaceChildren()
+ for(const [d,f] of entries){
+  const item=element($('planHistory'),'details','')
+  element(item,'summary',d+' · '+f.title)
+  element(item,'p',({all:'完成',part:'部分完成',skip:'未训练',rest:'休息'})[f.completion]+' · RPE '+(f.effort||'—')+' · 疲劳 '+['轻松','一般','很累'][f.fatigue]+' · 晨起 '+['好','一般','差'][f.morning]+' · '+['无不适','轻微酸胀','明显酸胀','疼痛或加重'][f.discomfort])
+  if(f.note)element(item,'p',f.note)
+  element(item,'p','次日建议 · '+f.advice,'muted')
+ }
+}
+const feedbackFields=['completion','effort','fatigue','morning','discomfort']
+function loadDiary(){
+ const f=planner.logs[planDate]
+ $('diaryDate').textContent=planDate
+ for(const k of feedbackFields)$(k).value=f?.[k]??''
+ $('feelNote').value=f?.note||''
+ $('saveFeeling').textContent=f?'更新感受并调整明天':'保存感受并调整明天'
+ $('cycleStart').value=cycleIndex(planDate)
+ $('cycleLevel').value=planner.level
+ for(const key of ['kgClean','kgA','kgB'])$(key).value=planner.weights[key]||''
+ renderPlan()
+}
+function refreshDay(){
+ if(today()===planDate)return
+ planDate=today();viewDay=0;loadDiary()
+}
+cycle.forEach(([name],i)=>$('cycleStart').add(new Option('第 '+(i+1)+' 天 · '+name,i)))
+$('effort').add(new Option('请选择',''))
+for(let i=0;i<=10;i++)$('effort').add(new Option(i===0?'0 · 未练':i===10?'10 · 极限':String(i),i))
+$('completion').onchange=()=>{
+ if(['skip','rest'].includes($('completion').value))$('effort').value=0
+ else if($('effort').value==='0')$('effort').value=''
+}
+$('cycleForm').onsubmit=e=>{
+ e.preventDefault()
+ if(today()!==planDate){refreshDay();return}
+ const weights={}
+ for(const k of ['kgClean','kgA','kgB'])weights[k]=+$(k).value||0
+ const anchor=dayPlus(planDate,-Number($('cycleStart').value))
+ const checks={...planner.checks}
+ if(cycleIndex(planDate)!==+$('cycleStart').value||planner.level!==$('cycleLevel').value)delete checks[planDate]
+ if(!savePlan({...planner,anchor,weights,checks,level:$('cycleLevel').value}))return
+ viewDay=0;renderPlan();$('planSetup').open=false;toast('已更新本机循环设置')
+}
+$('feelForm').onsubmit=e=>{
+ e.preventDefault()
+ if(today()!==planDate){refreshDay();return toast('日期已切换，请重新确认今天的反馈')}
+ const p=dayPlan(planDate),f={kind:p.title,title:p.title,note:$('feelNote').value.trim()}
+ for(const k of feedbackFields)f[k]=k==='completion'?$(k).value:+$(k).value
+ if(['skip','rest'].includes(f.completion)!==(f.effort===0))return toast('休息或未练请选 0，已训练请选择 1–10')
+ const logs={...planner.logs,[planDate]:f}
+ const next=dayPlan(dayPlus(planDate,1),{...planner,logs})
+ f.advice=next.title+' · '+next.why
+ if(!savePlan({...planner,logs}))return
+ $('saveFeeling').textContent='更新感受并调整明天'
+ renderPlan();$('nextPlan').scrollIntoView({block:'center'});toast('已保存到本机，明日安排已更新')
+}
+$('planToday').onclick=()=>{viewDay=0;renderPlan()}
+$('planCheck').onclick=()=>{
+ if(viewDay){viewDay=0;renderPlan()}else $('planDiary').scrollIntoView({block:'start'})
+}
+loadDiary()
+window.addEventListener('focus',refreshDay)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDay()})
+setInterval(refreshDay,60000)
 if(typeof initEditor==='function' && typeof DunkMotion!=='undefined'){
  initEditor();selectClip(clip);$('mode').onchange();show('home')
  $('startup').hidden=true

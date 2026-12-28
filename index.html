@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=plate1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=plate1"></script></head>
+<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=plan1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=plan1"></script></head>
 <body>
 <header><div class="wrap bar"><button id="logo" data-page="home"><svg viewBox="0 0 40 40" width="38" height="38"><circle cx="20" cy="20" r="19" fill="#ff6025"/><g fill="none" stroke="#171819" stroke-width="2.3" transform="rotate(32 20 20)"><path d="M20 1V39M1 20H39M8 5Q24 20 8 35M32 5Q16 20 32 35"/></g></svg>DunkLab</button>
-<nav><button data-page="home">训练总览</button><button data-page="review">视频复盘</button><button data-page="stats">训练数据</button></nav>
+<nav><button data-page="home">训练总览</button><button data-page="plan">训练计划</button><button data-page="review">视频复盘</button><button data-page="stats">训练数据</button></nav>
 <button id="privacy"><i data-icon="shield"></i><span>仅本地存储</span></button></div></header>
 <main class="wrap">
 <p class="notice" id="startup" role="alert">正在初始化。如果此提示持续显示，请重启项目的本地服务并刷新页面，检查 app.js、editor.js 和 motion.js 是否全部加载。</p>
@@ -14,6 +14,7 @@
 <div class="fileHelp"><span>MOV 无法选择？</span><label class="fileAlt">从文件选择<input class="anyVideo" type="file" aria-label="从文件选择本地视频"></label><span>仅在本机读取</span></div>
 <div class="fileHelp"><button class="line" id="warmModels">提前加载模型</button><span>首次约 25 MB，建议用 Wi-Fi</span></div>
 <div class="modelState muted" role="status" hidden></div>
+<button id="planShortcut" data-page="plan"><span>今日训练</span><strong id="planHome"></strong><i data-icon="arrow"></i></button>
 <div class="grid">
 <article><div class="head"><h2><i data-icon="play"></i>视频复盘</h2><button class="link" data-page="review">进入复盘 <i data-icon="arrow"></i></button></div>
 <button id="preview" data-page="review"></button>
@@ -22,6 +23,41 @@
 <article id="mini"></article>
 </div>
 <article id="recent"></article>
+</section>
+<section id="plan" hidden>
+<div class="head title"><h1>训练计划</h1><button id="planToday" class="line">回到今天</button></div>
+<div id="cycleDays" aria-label="从今天开始的八天"></div>
+<div class="grid">
+<div>
+<article id="dayCard">
+<div class="head"><span id="planDate"></span><span id="planBadge"></span></div>
+<h2 id="planTitle"></h2><p id="planReason"></p>
+<div id="planTasks"></div>
+<div class="foot"><span id="planCount"></span><button class="link" id="planCheck">填写训练感受 ↓</button></div>
+<details id="basePlan"><summary>对照当天常规课表</summary><div id="baseList"></div></details>
+</article>
+<article><details id="planSetup"><summary>循环设置与参考重量</summary>
+<form id="cycleForm">
+<label>今天处于循环的哪一天？<select id="cycleStart"></select></label>
+<label>训练状态<select id="cycleLevel"><option value="light">恢复 / 精简（默认）</option><option value="normal">已适合恢复常规训练</option></select></label>
+<div class="pair"><label>高翻 kg<input id="kgClean" type="number" min="0" max="500" step="any" placeholder="选填"></label><label>全蹲 A kg<input id="kgA" type="number" min="0" max="500" step="any" placeholder="选填"></label><label>全蹲 B kg<input id="kgB" type="number" min="0" max="500" step="any" placeholder="选填"></label></div>
+<p class="muted">重量仅作常规日参考，不自动加重。更改周期不改写已保存的训练日志。</p>
+<button class="black">保存设置</button></form></details></article>
+</div>
+<div>
+<article id="planDiary"><div class="head"><h2>今天感觉如何？</h2><span id="diaryDate" class="muted"></span></div>
+<form id="feelForm">
+<label>完成情况<select id="completion" required><option value="">请选择</option><option value="all">已完成</option><option value="part">部分完成</option><option value="skip">没训练</option><option value="rest">休息日</option></select></label>
+<div class="pair"><label>主观用力 RPE<select id="effort" required></select></label><label>训练后疲劳<select id="fatigue" required><option value="">请选择</option><option value="0">轻松</option><option value="1">一般</option><option value="2">很累</option></select></label></div>
+<div class="pair"><label>今天晨起恢复<select id="morning" required><option value="">请选择</option><option value="0">状态好</option><option value="1">一般</option><option value="2">恢复差</option></select></label><label>当前不适<select id="discomfort" required><option value="">请选择</option><option value="0">无</option><option value="1">轻微酸胀</option><option value="2">明显酸胀</option><option value="3">疼痛或加重</option></select></label></div>
+<label>补充感受（选填）<textarea id="feelNote" maxlength="500" placeholder="例如：最后一组很吃力，落地不稳。"></textarea></label>
+<button class="orange" id="saveFeeling">保存感受并调整明天</button></form>
+<div id="nextPlan" role="status"></div>
+<details><summary>调整依据 · 本机计算</summary><p class="muted">先检查不适、疲劳和用力程度。备注仅检查少量风险词，可能误判，请以选项为准。积累至少 3 次相似的训练与次晨记录后，参考最近邻的恢复表现。只会维持、精简或暂停，不补课、不自动加重。不能用于伤病诊断。</p></details>
+</article>
+<article><details><summary>训练日志 <span id="logCount"></span></summary><div id="planHistory"></div></details></article>
+</div></div>
+<p class="muted">按设备本地日期更新 · 计划、重量与感受只存在这个浏览器中。清除站点数据会清除记录。疼痛加重请停止相关训练并寻求专业评估。</p>
 </section>
 <section id="review" hidden>
 <div class="head title"><h1>视频复盘</h1><button class="black pick"><i data-icon="video"></i>导入视频</button></div>
