@@ -1,0 +1,833 @@
+'use strict'
+const $=id=>document.getElementById(id)
+const icons={
+ video:'M3 5h12v14H3z M15 10l6-4v12l-6-4',
+ plus:'M12 4v16M4 12h16',arrow:'M5 12h14m-6-6 6 6-6 6',
+ shield:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M8 11l3 3 5-5',
+ play:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M10 8l6 4-6 4z',
+ graph:'M2 18l7-8 5 4 8-10m-7 0h7v7',list:'M4 6h16M4 12h16M4 18h16'
+}
+const icon=name=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[name]}"/></svg>`
+document.querySelectorAll('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon))
+let timer
+function toast(s){
+ clearTimeout(timer); $('toast').textContent=s; $('toast').hidden=false
+ timer=setTimeout(()=>$('toast').hidden=true,4200)
+}
+function info(title,msg){
+ $('infoTitle').textContent=title;$('infoBody').textContent=msg;$('info').showModal()
+}
+$('privacy').onclick=()=>info('仅本地存储','视频通过本机临时链接播放，刷新后需重新选择。标注、帧率和训练记录存于当前浏览器，清除站点数据会删除它们。姿态识别和剪辑在本机运行。分析、剪辑草稿和测力输入仅在页面内使用，不上传视频或训练数据。刷新前请保存成片。请定期导出训练记录。')
+document.querySelectorAll('.close').forEach(el=>el.onclick=()=>el.closest('dialog').close())
+function read(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}
+function write(k,v){
+ try{localStorage.setItem(k,JSON.stringify(v));return true}
+ catch{alert('本地存储不可用或空间不足，保存失败。');return false}
+}
+let page='home'
+function show(p){
+ stop();if(p!=='review'){editTask?.abort();$('output').pause()}page=p
+ for(const id of ['home','review','stats'])$(id).hidden=id!==p
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p))
+ window.scrollTo(0,0);if(p!=='review')renderData()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return
+ if(b.dataset.page)show(b.dataset.page)
+ if(b.matches('.pick')){
+  if(!$('startup').hidden){$('startup').scrollIntoView();return}
+  const picker=$('file')
+  picker.value=''
+  try{picker.click()}catch{info('无法打开文件选择器','请检查浏览器的本地文件访问设置。')}
+ }
+ if(b.matches('.add'))edit()
+ if(b.dataset.metric){metric=b.dataset.metric;renderData()}
+ if(b.dataset.edit)edit(+b.dataset.edit)
+ if(b.dataset.delete&&confirm('删除这条训练记录？'))saveRows(rows.filter((_,i)=>i!==+b.dataset.delete))
+ if(b.id==='import')$('csv').click()
+ if(b.id==='export')download()
+})
+const today=()=>{let d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+const fields=['date','reach','jump','tries','made'],header='训练日期,助跑摸高,原地纵跳,扣篮尝试,成功'
+let rows=read('dunk.rows',[]),editing=-1,metric='reach'
+const samples=[292,297,295,302,300,307,311].map((reach,i)=>({date:'2025-06-'+String(1+i*4).padStart(2,'0'),reach,jump:[54,56,55,59,58,61,63][i],tries:10,made:[1,2,1,3,4,3,5][i]}))
+function edit(i=-1){
+ editing=i
+ fields.forEach(k=>$(k).value=rows[i]?.[k]??(k==='date'?today():''))
+ $('training').querySelector('h2').textContent=i<0?'记录训练':'编辑训练'
+ $('entry').showModal()
+}
+function validate(values){
+ if(values.length!==5)throw Error('需要 5 列')
+ const [date,reach,jump,tries,made]=values.map((v,i)=>{
+  v=v.trim();if(!i)return v
+  if(!v)return null
+  if(!/^\d+(\.\d)?$/.test(v)||+v>[0,600,300,10000,10000][i]||(i===1&&+v<1)||(i>2&&!Number.isInteger(+v)))throw Error('数值格式或范围有误')
+  return +v
+ })
+ if(!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today()||date.startsWith('0000'))throw Error('请填写有效且不晚于今天的日期')
+ if((tries===null)!==(made===null)||made>tries)throw Error('请同时填写尝试与成功次数，成功不能超过尝试')
+ if(reach===null&&jump===null&&!tries)throw Error('至少填写一项有效指标')
+ return {date,reach,jump,tries,made}
+}
+function saveRows(next){
+ next.sort((a,b)=>a.date.localeCompare(b.date))
+ if(!write('dunk.rows',next))return false
+ rows=next
+ if(!rows.some(r=>value(r)!=null))metric=rows.some(r=>r.reach!=null)?'reach':rows.some(r=>r.jump!=null)?'jump':rows.length?'rate':'reach'
+ renderData();return true
+}
+$('training').onsubmit=e=>{
+ e.preventDefault()
+ try{
+  const r=validate(fields.map(k=>$(k).value)), next=rows.slice()
+  next[editing<0?next.length:editing]=r
+  metric=r.reach!==null?'reach':r.jump!==null?'jump':'rate'
+  if(saveRows(next)){$('entry').close();toast('训练已保存到本机')}
+ }catch(err){alert(err.message)}
+}
+$('csv').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return
+ try{
+  if(f.size>1000000)throw Error('请导入 1 MB 以内的 CSV')
+  const lines=(await f.text()).trim().split(/\r?\n/)
+  if(lines.shift()!==header||!lines.length)throw Error('请按模板填写，表头为 '+header)
+  const added=lines.map((s,i)=>{try{return validate(s.split(','))}catch(err){throw Error('第 '+(i+2)+' 行：'+err.message)}})
+  if(confirm('追加 '+added.length+' 条训练？同日期的多次训练将分别保留。')&&saveRows(rows.concat(added)))toast('导入成功')
+ }catch(err){info('未导入任何记录',err.message)}
+}
+function download(){
+ const csv=[header,...rows.map(r=>fields.map(k=>r[k]).join(','))].join('\r\n')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}))
+ a.download=rows.length?'训练记录.csv':'训练模板.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+const metrics={reach:'助跑摸高',jump:'原地纵跳',rate:'扣篮成功率'}
+const round=v=>Math.round(v*10)/10
+const value=r=>metric==='rate'?(r.tries?r.made/r.tries*100:null):r[metric]
+function graph(data,large){
+ const set=data.filter(r=>value(r)!==null)
+ const unit=metric==='rate'?'%':'cm',du=metric==='rate'?' 个百分点':' cm'
+ let out='<div class="tabs">'+Object.keys(metrics).map(k=>`<button data-metric="${k}" class="${metric===k?'chosen':''}">${metrics[k]}</button>`).join('')+'</div>'
+ if(!set.length)return out+'<div class="empty">暂无该项记录，填写后即可查看趋势。</div>'
+ const last=set.at(-1),prev=set.at(-2),delta=prev?round(value(last)-value(prev)):0
+ out+=`<div class="measure"><strong>${round(value(last))}</strong>${unit} ${prev?`<span class="delta ${delta<0?'down':''}">${delta>0?'↑':delta<0?'↓':'—'} ${Math.abs(delta)}${du}</span> 较上次`:''}</div>`
+ if(!prev)return out+'<div class="empty">仅 1 条有效记录，再记录一次即可对比。</div>'
+ const list=set.slice(large?-30:-7),values=list.map(value),lo=Math.min(...values),hi=Math.max(...values)
+ const step=Math.max(1,Math.ceil((hi-lo)/4)),base=Math.max(0,Math.floor(lo/step)*step)
+ const w=$(large?'full':'mini').clientWidth-42,h=large&&innerWidth>680?245:165
+ const x=i=>38+(w-58)*i/(values.length-1),y=v=>h-26-(v-base)*(h-42)/(step*5)
+ let lines='',dots='',ticks=''
+ for(let i=0;i<=5;i++){
+  const v=base+i*step
+  if(metric==='rate'&&v>100)continue
+  lines+=`<path stroke="#e2e4e7" stroke-dasharray="4 4" d="M38 ${y(v)}H${w-17}"/><text x="0" y="${y(v)+4}">${v}</text>`
+ }
+ const path=values.map((v,i)=>{
+  dots+=`<circle cx="${x(i)}" cy="${y(v)}" r="4.3" fill="white" stroke="#fc5b20" stroke-width="2.6"><title>${list[i].date} · ${round(v)}${unit}</title></circle>`
+  if(i===values.length-1||((values.length-1-i)%Math.ceil(values.length*45/w)===0))ticks+=`<text text-anchor="middle" x="${x(i)}" y="${h-4}">${list[i].date.slice(5).replace('-','/')}</text>`
+  return (i?'L':'M')+x(i)+' '+y(v)
+ }).join('')
+ out+=`<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" font-family="Arial" font-size="12" fill="#797e86"><defs><linearGradient id="fill${large}" x2="0" y2="1"><stop stop-color="#ff702e" stop-opacity=".28"/><stop offset="1" stop-color="#ff702e" stop-opacity=".02"/></linearGradient></defs>${lines}<path d="${path}V${h-26}H38Z" fill="url(#fill${large})"/><path d="${path}" fill="none" stroke="#fc5b20" stroke-width="3" stroke-linejoin="round"/>${dots+ticks}</svg>`
+ if(large){
+  const fmt=r=>r.date+' 的 '+round(value(r))+unit+(metric==='rate'?`（${r.made}/${r.tries}）`:'')
+  out+=`<div class="insight">最近 ${list.length} 次有效记录中，最高为 ${round(hi)}${unit}。从 ${fmt(prev)} 到 ${fmt(last)}，${delta===0?'两次基本持平':(delta<0?'下降 ':'提升 ')+Math.abs(delta)+du}。${delta<0?'可回看这两次训练的起跳与摆臂标注，核对拍摄和测试条件。':''}仅凭两次数据不能判断原因。</div>`
+ }
+ return out
+}
+function renderData(){
+ const large=page==='stats'
+ if(page==='review')return
+ const demo=!large&&!rows.length
+ const c=$(large?'full':'mini')
+ c.innerHTML=`<div class="head"><h2>${icon('graph')}训练趋势 ${demo?'<b class="tag pale">示例数据</b>':''}</h2>${large?'':'<button class="link" data-page="stats">查看全部 '+icon('arrow')+'</button>'}</div>`+graph(demo?samples:rows,large)
+ const actions=large?'<div class="row"><button id="import" class="line">导入 CSV</button><button id="export" class="line">'+(rows.length?'导出 CSV':'下载模板')+'</button></div>':'<button class="link" data-page="stats">全部记录 '+icon('arrow')+'</button>'
+ const display=rows.map((r,i)=>({...r,i})).reverse().slice(0,large?rows.length:3)
+ $(large?'records':'recent').innerHTML=`<div class="head"><h2>${icon('list')}${large?'训练记录':'最近训练'}</h2>${actions}</div>`+(display.length?`<div class="table"><table><thead><tr><th>训练日期</th><th>助跑摸高</th><th>原地纵跳</th><th>成功 / 尝试</th><th>操作</th></tr></thead><tbody>${display.map(r=>`<tr><td>${r.date}</td><td>${r.reach??'—'}</td><td>${r.jump??'—'}</td><td>${r.tries==null?'—':r.made+' / '+r.tries}</td><td><button data-edit="${r.i}">编辑</button><button data-delete="${r.i}">删除</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">暂无个人记录，点击「记录训练」开始追踪。</div>')
+}
+window.addEventListener('resize',renderData)
+
+
+const video=document.querySelector('#stage video')
+const clips=[{key:'dunk.demo',name:'示例 · 户外篮球场',duration:4,marks:read('dunk.demo',[])}]
+let clip=clips[0],dt=0,raf=0,started=0,epoch=0,job=null,opening=0,session=null
+const demo=()=>clip===clips[0],now=()=>demo()?dt:video.currentTime
+const clock=(s,detail=true)=>{
+ const ms=Math.round(s*1000)
+ return [Math.floor(ms/60000),Math.floor(ms/1000)%60].map(v=>String(v).padStart(2,'0')).join(':')+(detail?'.'+String(ms%1000).padStart(3,'0'):'')
+}
+function update(){
+ const t=now()
+ if(demo()){
+  const u=Math.min(t/3,1)
+  $('ball').style.left=(12+57*u)+'%'
+  $('ball').style.top=(68-194*u+158*u*u+Math.max(0,t-3)*48)+'%'
+ }
+ $('seek').value=t/clip.duration*10000
+ $('time').innerHTML='<span>'+clock(t)+'</span><span>'+clock(clip.duration)+'</span>'
+ $('saveMark').textContent='标记 '+clock(t)
+}
+function stop(){
+ epoch++
+ cancelAnimationFrame(raf);raf=0;video.pause();$('toggle').textContent='播放'
+}
+function seek(t){
+ stop();clearPose()
+ t=Math.min(clip.duration,Math.max(0,t))
+ if(demo())dt=t;else video.currentTime=t
+ update()
+}
+function loop(){
+ if(demo())dt=Math.min(clip.duration,(performance.now()-started)/1000*parseFloat($('speed').value))
+ update()
+ if(demo()?dt>=clip.duration:video.ended||video.paused)stop()
+ else raf=requestAnimationFrame(loop)
+}
+$('toggle').onclick=async()=>{
+ if(raf||!video.paused){stop();return}
+ if(now()>=clip.duration-.001)seek(0)
+ clearPose()
+ epoch++
+ if(demo())started=performance.now()-dt*1000/parseFloat($('speed').value)
+ else try{await video.play()}catch{return toast('播放失败，请检查视频编码')}
+ $('toggle').textContent='暂停';loop()
+}
+video.onended=()=>{update();stop()}
+video.onloadeddata=update
+$('speed').onchange=()=>{
+ video.playbackRate=parseFloat($('speed').value)
+ if(demo())started=performance.now()-dt*1000/video.playbackRate
+}
+$('seek').oninput=()=>seek(clip.duration*$('seek').value/10000)
+$('fps').onchange=()=>{
+ if(!$('fps').checkValidity()||!+$('fps').value)$('fps').value=30
+ write(clip.key+'.fps',+$('fps').value)
+}
+function step(dir){seek(now()+dir/(+$('fps').value||30))}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1)
+window.addEventListener('keydown',e=>{
+ if(page!=='review'||e.target.closest('input,select,textarea,button,dialog')||document.querySelector('dialog[open]'))return
+ if(['ArrowLeft','ArrowRight',' '].includes(e.key)){
+  e.preventDefault();if(e.key===' ')$('toggle').click();else step(e.key==='ArrowLeft'?-1:1)
+ }
+})
+function preview(){
+ $('preview').innerHTML=(demo()?'<span class="poster"></span>':'<video muted playsinline preload="metadata"></video>')+'<span class="tag">'+(demo()?'示例动画':'本地视频')+'</span><span class="play"><svg width="25" height="26" viewBox="0 0 24 24"><path fill="currentColor" d="M5 4Q5 1 8 3L21 11Q23 12 21 14L8 22Q5 23 5 20Z"/></svg></span><span class="duration">'+clock(clip.duration,false)+'</span>'
+ if(!demo())$('preview').querySelector('video').src=clip.url+'#t=0.05'
+ $('clipTitle').textContent=clip.name
+ $('clipNote').textContent=clip.marks.length+' 个标注'
+}
+let pendingImport=null
+function selectClip(c){
+ pendingImport?.()
+ $('importState').hidden=true
+ opening++;stop();cancelScan();clearPose();clip=c;session=null;resetEditor();$('samples').replaceChildren()
+ $('clips').replaceChildren(...clips.map((v,i)=>new Option(v.name,i,false,v===clip)))
+ $('jumpLinks').hidden=demo()
+ $('targetTools').hidden=demo()
+ $('removeClip').disabled=demo()
+ video.hidden=demo();$('demo').hidden=!demo()
+ if(demo()){video.removeAttribute('src');video.load();dt=0}
+ else{video.src=c.url;video.load()}
+ video.playbackRate=parseFloat($('speed').value)
+ $('fps').value=read(c.key+'.fps',30)
+ $('note').value='';$('detect').disabled=$('scan').disabled=demo()
+ update();timeline();preview()
+ if(demo()){
+  $('manual').open=true
+  status('示例动画仅演示手动复盘。导入视频后自动从头分析到片尾。')
+  $('scan').textContent='重新分析全片'
+ }else{
+  $('manual').open=false
+  analyze()
+ }
+}
+$('clips').onchange=()=>selectClip(clips[+$('clips').value])
+function importMessage(text){
+ const box=$('importState')
+ box.textContent=text
+ box.hidden=false
+}
+$('file').onchange=e=>{
+ const f=e.target.files?.[0]
+ if(!f)return
+ pendingImport?.()
+ const token=++opening
+ let url,probe,timeout,done=false
+ function release(keep=false){
+  if(done)return
+  done=true;clearTimeout(timeout);pendingImport=null
+  if(probe){
+   probe.onloadedmetadata=probe.onloadeddata=probe.ondurationchange=probe.onerror=null
+   probe.removeAttribute('src');probe.load()
+  }
+  if(url&&!keep)URL.revokeObjectURL(url)
+ }
+ function fail(reason){
+  release()
+  importMessage('导入失败 · '+f.name+'。'+reason+' 请重新选择本机可播放的视频，建议使用 H.264 编码的 MP4。')
+ }
+ try{
+  show('review')
+  importMessage('正在读取 '+f.name+' 的视频信息…')
+  if(!f.size)return fail('文件为空。')
+  const key='dunk.clip.'+JSON.stringify([f.name,f.size,f.lastModified])
+  const old=clips.find(c=>c.key===key)
+  if(old){selectClip(old);return}
+  pendingImport=release
+  url=URL.createObjectURL(f)
+  probe=document.createElement('video')
+  probe.preload='auto';probe.playsInline=true;probe.muted=true
+  function ready(){
+   if(done||token!==opening)return
+   const duration=probe.duration
+   if(probe.readyState<1||!probe.videoWidth||!probe.videoHeight||!Number.isFinite(duration)||duration<=0)return
+   release(true)
+   const c={url,key,name:f.name,duration,marks:read(key,[])}
+   clips.push(c)
+   try{selectClip(c)}catch{importMessage('已读取视频，但复盘初始化失败。请重启本地服务并刷新页面。')}
+  }
+  timeout=setTimeout(()=>fail('读取超时，无法取得有效画面尺寸或时长。'),20000)
+  probe.onloadedmetadata=probe.onloadeddata=probe.ondurationchange=ready
+  probe.onerror=()=>fail(probe.error?.code===4?'浏览器不支持此格式或编码，或文件已损坏。':'浏览器无法读取或解码视频。')
+  probe.src=url
+ }catch{fail('无法打开本地文件或初始化播放器。')}
+}
+video.onerror=()=>{if(!demo()&&video.getAttribute('src'))importMessage('当前视频解码失败，请换用本机可播放的编码。')}
+$('removeClip').onclick=()=>{
+ if(demo()||!confirm('从列表移除此视频并清除本机标注与帧率设置？原文件不受影响。'))return
+ try{localStorage.removeItem(clip.key);localStorage.removeItem(clip.key+'.fps')}catch{return toast('无法清除本地记录')}
+ URL.revokeObjectURL(clip.url);clips.splice(clips.indexOf(clip),1);selectClip(clips.at(-1))
+}
+const phases=['助跑','下沉','起跳','腾空最高点','出手','触框','落地','其他']
+$('phase').replaceChildren(...phases.map(v=>new Option(v,v)))
+function setMarks(next){
+ if(!write(clip.key,next))return false
+ clip.marks=next;timeline();$('clipNote').textContent=next.length+' 个标注';return true
+}
+$('mark').onsubmit=e=>{
+ e.preventDefault();stop()
+ const mark={time:now(),phase:$('phase').value,note:$('note').value.trim()}
+ if(setMarks([...clip.marks,mark].sort((a,b)=>a.time-b.time))){$('note').value='';toast('已标记 '+clock(mark.time))}
+}
+function timeline(){
+ const list=$('timeline');list.innerHTML=clip.marks.length?'':'<p class="empty">暂无标注</p>'
+ clip.marks.forEach((m,i)=>{
+  const el=document.createElement('div');el.className='item'
+  el.innerHTML='<button></button><div><strong></strong><p></p></div><button class="muted">删除</button>'
+  el.firstChild.textContent=clock(m.time)
+  el.firstChild.onclick=()=>{seek(m.time);$('stage').scrollIntoView({block:'center'})}
+  el.querySelector('strong').textContent=m.phase;el.querySelector('p').textContent=m.note
+  el.lastChild.onclick=()=>{if(confirm('删除此标注？'))setMarks(clip.marks.filter((_,j)=>j!==i))}
+  list.append(el)
+ })
+ const start=clip.marks.find(m=>m.phase==='起跳'),end=clip.marks.find(m=>m.phase==='落地'&&m.time>start?.time)
+ $('feedback').textContent=start&&end?'按手动标记，首次起跳到后续首次落地间隔 '+(end.time-start.time).toFixed(3)+' 秒。请确认属于同一次动作。':''
+}
+
+
+const names=['鼻','左眼内','左眼','左眼外','右眼内','右眼','右眼外','左耳','右耳','嘴左','嘴右','左肩','右肩','左肘','右肘','左腕','右腕','左小指','右小指','左食指','右食指','左拇指','右拇指','左髋','右髋','左膝','右膝','左踝','右踝','左跟','右跟','左脚尖','右脚尖']
+const links=[[11,12],[11,23],[12,24],[23,24],[11,13],[13,15],[12,14],[14,16],[23,25],[25,27],[24,26],[26,28],[27,29],[29,31],[28,30],[30,32]]
+const visible=DunkMotion.visible
+function angle(a,b,c,w,h){
+ if(![a,b,c].every(visible))return null
+ const x=(a.x-b.x)*w,y=(a.y-b.y)*h,u=(c.x-b.x)*w,v=(c.y-b.y)*h
+ const d=Math.hypot(x,y),f=Math.hypot(u,v)
+ if(Math.min(d,f)<Math.max(6,.02*Math.min(w,h)))return null
+ return Math.round(Math.acos(Math.min(1,Math.max(-1,(x*u+y*v)/(d*f))))*180/Math.PI)
+}
+function evaluate(poses,w,h,t){
+ const r={t,angles:[],points:[],msg:''}
+ if(poses.length!==1){
+  r.msg=poses.length?'检测到多人，不能判断单人动作。':'未识别到人体，不能判断动作。';return r
+ }
+ const pts=r.points=poses[0]
+ for(const i of [0,1]){
+  r.angles.push(angle(pts[23+i],pts[25+i],pts[27+i],w,h))
+  r.angles.push(angle(pts[11+i],pts[13+i],pts[15+i],w,h))
+ }
+ if(!r.angles.some(v=>v!==null))r.msg='关键点可能被遮挡、出画、距离过近或可见度不足，不能判断动作。'
+ return r
+}
+let selection=null,drag=null
+function resetSelection(){
+ selection=drag=null
+ $('targetLayer').hidden=$('targetRect').hidden=$('followTarget').hidden=true
+ $('pickTarget').textContent='框选远景 / 多人目标'
+ $('targetHint').textContent='全片用 Lite 初筛，必要时用 Full 局部复核。选清晰帧框住一人全身后，Full 每秒采样 24 次双向跟踪，耗时较长。'
+}
+function clearPose(){
+ resetSelection()
+ $('closeup').hidden=true
+ $('bones').hidden=true;$('analysis').replaceChildren()
+}
+const layer=$('targetLayer')
+$('pickTarget').onclick=()=>{
+ if(!layer.hidden){resetSelection();return}
+ if(video.readyState<2||video.seeking)return toast('请等当前画面解码完成再框选')
+ stop();clearPose()
+ layer.hidden=false
+ $('pickTarget').textContent='取消框选'
+ $('targetHint').textContent='在画面上拖出矩形，尽量贴近全身并避开旁人。可重新拖动。开始跟踪会替换当前分析。'
+ $('stage').scrollIntoView({block:'center'})
+}
+function pointerPosition(e){
+ const b=video.getBoundingClientRect()
+ const scale=Math.min(b.width/video.videoWidth,b.height/video.videoHeight)
+ const w=video.videoWidth*scale,h=video.videoHeight*scale
+ const clamp=n=>Math.min(1,Math.max(0,n))
+ return {x:clamp((e.clientX-b.left-(b.width-w)/2)/w),
+  y:clamp((e.clientY-b.top-(b.height-h)/2)/h),w,h,left:(b.width-w)/2,top:(b.height-h)/2}
+}
+layer.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return
+ layer.setPointerCapture(e.pointerId)
+ drag=pointerPosition(e);selection=null
+ $('targetRect').hidden=$('followTarget').hidden=true
+}
+layer.onpointermove=e=>{
+ if(!drag||!e.isPrimary)return
+ const p=pointerPosition(e)
+ const x=Math.min(p.x,drag.x),y=Math.min(p.y,drag.y),w=Math.abs(p.x-drag.x),h=Math.abs(p.y-drag.y)
+ const rect=$('targetRect')
+ rect.hidden=false
+ Object.assign(rect.style,{left:p.left+x*p.w+'px',top:p.top+y*p.h+'px',width:w*p.w+'px',height:h*p.h+'px'})
+ selection={x,y,w,h,t:video.currentTime}
+}
+layer.onpointerup=e=>{
+ if(!drag||!e.isPrimary)return
+ layer.onpointermove(e);drag=null
+ if(selection.w*video.videoWidth<16||selection.h*video.videoHeight<48){
+  selection=null;$('targetRect').hidden=true
+  $('targetHint').textContent='选区太小。请重新拖动，包含完整躯干和双脚。'
+  return
+ }
+ $('followTarget').hidden=false
+ $('targetHint').textContent=clock(selection.t)+' · 确认只框住一名目标后开始跟踪。若选错可重新拖动。'
+}
+layer.onpointercancel=resetSelection
+window.addEventListener('resize',()=>{if(!layer.hidden)resetSelection()})
+$('followTarget').onclick=()=>{
+ if(!selection||drag)return
+ const box=selection
+ cancelScan();analyze(box)
+}
+const joints=['左膝','左肘','右膝','右肘']
+function paintPose(r,torso){
+ clearPose()
+ const canvas=$('bones'),w=canvas.width=video.videoWidth,h=canvas.height=video.videoHeight
+ const ctx=canvas.getContext('2d'),pts=r.points
+ canvas.hidden=false
+ ctx.lineWidth=Math.max(1,Math.min(Math.min(w,h)/150,(torso??1)*h/24));ctx.strokeStyle='#77ffe0'
+ for(const [a,b] of links){
+  if(!visible(pts[a])||!visible(pts[b]))continue
+  ctx.beginPath();ctx.moveTo(pts[a].x*w,pts[a].y*h);ctx.lineTo(pts[b].x*w,pts[b].y*h);ctx.stroke()
+ }
+ const labels=[]
+ pts.forEach((p,i)=>{
+  if(!visible(p))return
+  ctx.beginPath();ctx.arc(p.x*w,p.y*h,ctx.lineWidth*1.4,0,Math.PI*2)
+  ctx.fillStyle='#ff5d1a';ctx.strokeStyle='white';ctx.stroke();ctx.fill()
+  labels.push(names[i]+' '+Math.round(p.visibility*100)+'%')
+ })
+ let out='<strong>'+clock(r.t)+' · 可见点 '+labels.length+'/33</strong>'
+ if(r.msg)out+='<p>'+r.msg+'</p>'
+ else{
+  out+='<p>'+r.angles.map((a,i)=>joints[i]+(a===null?'不能判断':a+'°')).join(' · ')+'</p>'
+  if(r.angles.includes(null))out+='<p class="muted">缺失角度的关节可见度不足、出画或投影过短，不能判断。</p>'
+ }
+ if(labels.length)out+='<details><summary>关键点可见置信度 ≥70%</summary>'+labels.join(' · ')+'</details>'
+ $('analysis').innerHTML=out
+ if(!r.msg){
+  const button=document.createElement('button')
+  button.className='line';button.textContent='将角度填入标注'
+  button.onclick=()=>{
+   const note=$('note')
+   const summary='模型估算（二维）'+r.angles.map((a,i)=>a===null?'':joints[i]+a+'°').filter(Boolean).join('、')
+   const merged=[note.value,summary].filter(Boolean).join('\n')
+   if(merged.length>note.maxLength)return toast('标注过长，请缩短内容。')
+   note.value=merged;$('manual').open=true;$('mark').scrollIntoView({block:'center'})
+  }
+  $('analysis').append(button)
+ }
+}
+const modelPromises=new Map()
+const fullPath=new URL('vendor/pose_landmarker_full.task',document.baseURI).href
+let fullBuffer=null
+fetch(fullPath,{method:'HEAD',cache:'no-store'}).then(r=>{
+ if(!r.ok)$('fullLocal').hidden=false
+}).catch(()=>{$('fullLocal').hidden=false})
+$('chooseFull').onclick=()=>{
+ $('fullPicker').value=''
+ $('fullPicker').click()
+}
+$('fullPicker').onchange=async e=>{
+ const file=e.target.files[0]
+ if(!file)return
+ const note=$('fullNote')
+ if(file.name!=='pose_landmarker_full.task'||file.size!==9398198){
+  note.textContent='文件名或大小不符，请选择 vendor 中的 pose_landmarker_full.task。'
+  return
+ }
+ $('chooseFull').disabled=true
+ try{
+  note.textContent='正在本机校验 Full…'
+  const bytes=await file.arrayBuffer()
+  const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('')
+  if(sha!=='4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad'){
+   note.textContent='模型校验失败。请使用本项目已核验的 Full 文件。'
+   return
+  }
+  fullBuffer=bytes
+  await getModel('full')
+  $('chooseFull').hidden=true
+  note.textContent='Full 已校验并在本页加载。可以导入视频、重新分析或框选跟踪。刷新后需重新选择。'
+ }catch{
+  note.textContent='本地 Full 校验或加载失败，请检查浏览器和设备内存。'
+ }finally{$('chooseFull').disabled=false}
+}
+function getModel(variant='lite'){
+ if(variant!=='lite'&&variant!=='full')throw Error('variant')
+ if(modelPromises.has(variant))return modelPromises.get(variant)
+ const loading=(async()=>{
+  const {FilesetResolver,PoseLandmarker}=await import('./vendor/vision_bundle.mjs')
+  const files=await FilesetResolver.forVisionTasks(new URL('vendor/wasm',document.baseURI).href)
+  const source=variant==='full'&&fullBuffer?{modelAssetBuffer:new Uint8Array(fullBuffer.slice(0))}:
+   {modelAssetPath:variant==='full'?fullPath:new URL('vendor/pose_landmarker_lite.task',document.baseURI).href}
+  return PoseLandmarker.createFromOptions(files,{
+   baseOptions:{...source,delegate:'CPU'},
+   runningMode:'IMAGE',numPoses:5,minPoseDetectionConfidence:.6,minPosePresenceConfidence:.6
+  })
+ })().catch(err=>{modelPromises.delete(variant);throw Error(variant,{cause:err})})
+ modelPromises.set(variant,loading)
+ return loading
+}
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+function status(s){$('motion').textContent=s}
+function finishJob(){
+ job=null
+ $('progress').hidden=true
+ $('detect').disabled=demo()
+ $('scan').textContent='重新分析全片'
+}
+function cancelScan(){
+ if(!job)return
+ job.release()
+ finishJob()
+ status('已取消，未生成本次报告。可重新分析全片。')
+}
+async function decoded(v,active){
+ const start=performance.now()
+ while(v.seeking||v.readyState<2){
+  if(!active())return false
+  if(v.error||performance.now()-start>12000)throw Error('decode')
+  await delay(10)
+ }
+ return active()
+}
+function detector(v){
+ const W=v.videoWidth,H=v.videoHeight
+ const input=document.createElement('canvas'),ctx=input.getContext('2d')
+ const patch=document.createElement('canvas')
+ patch.width=patch.height=12
+ const rgb=patch.getContext('2d',{willReadFrequently:true})
+ let box
+ function detect(model,region){
+  box=region||{x:0,y:0,w:1,h:1}
+  const sw=box.w*W,sh=box.h*H
+  const scale=region?640/Math.max(sw,sh):Math.min(1,960/Math.max(W,H))
+  const w=Math.max(1,Math.round(sw*scale)),h=Math.max(1,Math.round(sh*scale))
+  if(input.width!==w)input.width=w
+  if(input.height!==h)input.height=h
+  ctx.drawImage(v,box.x*W,box.y*H,sw,sh,0,0,w,h)
+  return model.detect(input).landmarks.map(points=>DunkMotion.remap(points,box))
+ }
+ // Colour changes can veto a match. Similar colours cannot prove identity.
+ detect.color=r=>{
+  const side=Math.max(2,.24*r.s*H)
+  rgb.clearRect(0,0,12,12)
+  rgb.drawImage(v,r.x*H-side/2,r.y*H-side/2,side,side,0,0,12,12)
+  const pixels=rgb.getImageData(0,0,12,12).data
+  const avg=[0,0,0]
+  for(let i=0;i<pixels.length;i+=4)for(let c=0;c<3;c++)avg[c]+=pixels[i+c]
+  return avg.map(n=>n/144)
+ }
+ return detect
+}
+async function sampleFrame(v,model,detect,state,active,region,confirmCore){
+ const local=!!state.focused
+ function infer(engine,crop,isFull){
+  if(isFull)state.fullCalls=(state.fullCalls||0)+1
+  try{return detect(engine,crop)}catch(err){throw Error(isFull?'full':'lite',{cause:err})}
+ }
+ const primary=infer(model,region,local)
+ const aspect=v.videoWidth/v.videoHeight
+ const minSize=local?Math.max(16/v.videoHeight,.009):.045
+ const box=region||state.predictedRegion(),mode=$('mode').value
+ if(!DunkMotion.needsReview(primary,box,aspect,minSize,mode))return {poses:primary}
+ // Keep the decoder parked at this exact time while Full loads. No fallback
+ // to a Lite observation if Full cannot run or the job has been replaced.
+ if(!local&&!state.fullCalls)status('Lite 初筛中，正在加载本地 Full 复核当前画面…')
+ const full=local?model:await getModel('full')
+ if(!active())return
+ const frame=DunkMotion.verifyFrame(primary,box,aspect,minSize,mode,b=>infer(full,b,true),confirmCore)
+ if(frame.retried)state.retries=(state.retries||0)+1
+ if(frame.recovered)state.verified=(state.verified||0)+1
+ if(frame.reason)state.conflicts=(state.conflicts||0)+1
+ return frame
+}
+async function follow(v,model,detect,box,active,bar){
+ const aim=DunkMotion.focus(box,v.videoWidth,v.videoHeight)
+ const end=Math.max(0,clip.duration-.001),anchor=Math.min(end,box.t)
+ const rate=24,before=Math.floor(anchor*rate),after=Math.floor((end-anchor)*rate)
+ bar.max=before+after+1;bar.value=0
+ async function stepAt(branch,t,label){
+  if(!active())return false
+  v.currentTime=t
+  if(!await decoded(v,active))return false
+  if(Math.abs(v.currentTime-t)>.035)throw Error('decode')
+  const frame=await sampleFrame(v,model,detect,aim.state,active,branch.region(),
+   rows=>branch.confirmCore(rows,t,detect.color))
+  if(!active())return false
+  const ok=branch.add(frame.poses,t,detect.color,frame.reason,frame.verifiedModes,frame.coreOnly)
+  bar.value++
+  status('Full 局部跟踪 · '+label+' · '+clock(t)+' · 已检查 '+aim.state.total+' 帧，遇到不确定时停止该方向。')
+  await delay(8)
+  return active()&&ok
+ }
+ if(!await stepAt(aim.forward,anchor,'核对选区'))return aim.state
+ const back=aim.backward()
+ for(let i=1;i<=after;i++)if(!await stepAt(aim.forward,anchor+i/rate,'向后'))break
+ for(let i=1;i<=before;i++)if(!await stepAt(back,anchor-i/rate,'向前'))break
+ return aim.finish(back)
+}
+async function analyze(box){
+ if(job){cancelScan();return}
+ if(demo())return
+ stop();clearPose();session=null;autoCuts([])
+ $('samples').replaceChildren()
+ const v=document.createElement('video')
+ v.muted=true;v.playsInline=true;v.preload='auto';v.src=clip.url
+ const task=job={release(){v.removeAttribute('src');v.load()}}
+ const active=()=>job===task
+ const bar=$('progress')
+ bar.hidden=false;bar.removeAttribute('value')
+ $('detect').disabled=true;$('scan').textContent=box?'取消跟踪':'取消分析'
+ status(box?'正在加载本地 Full 模型…':'正在加载本地 Lite 模型…')
+ try{
+  const model=await getModel(box?'full':'lite')
+  if(!active())return
+  status('正在解码视频…')
+  if(!await decoded(v,active))return
+  const detect=detector(v)
+  if(box){
+   const result=await follow(v,model,detect,box,active,bar)
+   if(active()){session=result;renderTracks()}
+   return
+  }
+  const track=DunkMotion.tracker(v.videoWidth/v.videoHeight)
+  const duration=clip.duration,count=Math.ceil(duration*12)
+  bar.max=count+1
+  for(let i=0;i<=count;i++){
+   const t=i/count*Math.max(0,duration-.001)
+   if(i)v.currentTime=t
+   if(!await decoded(v,active))return
+   if(Math.abs(v.currentTime-t)>.035)throw Error('decode')
+   const frame=await sampleFrame(v,model,detect,track,active)
+   if(!active())return
+   track.add(frame.poses,t,detect.color,frame.verifiedModes)
+   bar.value=i+1
+   status('Lite 全片采样 '+Math.floor(100*bar.value/bar.max)+'% · '+clock(t)+' / '+clock(duration)+' · '+bar.value+' 帧 · Full 复核 '+(track.fullCalls||0)+' 次')
+   await delay(8)
+   if(!active())return
+  }
+  session=track
+  renderTracks()
+ }catch(err){
+  if(active()){
+   session=null;$('samples').replaceChildren()
+   if(err.message==='full'&&!fullBuffer)$('fullLocal').hidden=false
+   const reason=err.message==='decode'?'视频解码中断，请检查编码。':err.message==='full'?
+    '本地 Full 复核失败，请检查模型文件、本地服务版本与设备内存。未用 Lite 代替复核。':
+    '本机识别失败，请检查本地 HTTP 打开方式、模型及 WebAssembly 支持。'
+   status(reason+'未生成报告，可重试或手动复盘。')
+  }
+ }finally{
+  if(active()){task.release();finishJob()}
+ }
+}
+async function inspect(row){
+ seek(row.t)
+ const id=epoch
+ try{
+  if(!await decoded(video,()=>id===epoch))return
+  paintPose(evaluate([row.points],video.videoWidth,video.videoHeight,row.t),row.s)
+  const zoom=$('closeup'),ctx=zoom.getContext('2d')
+  const W=video.videoWidth,H=video.videoHeight
+  const size=Math.min(W,H,Math.ceil(row.s*H*5.6))
+  const x=Math.max(0,Math.min(W-size,row.x*H-size/2))
+  const y=Math.max(0,Math.min(H-size,(row.y+.18*row.s)*H-size/2))
+  zoom.width=zoom.height=480
+  for(const source of [video,$('bones')])ctx.drawImage(source,x,y,size,size,0,0,480,480)
+  zoom.hidden=false
+  zoom.scrollIntoView({block:'center'})
+  return true
+ }catch{toast('未能解码该画面')}
+}
+function element(parent,tag,label,cls=''){
+ const el=document.createElement(tag)
+ el.textContent=label;el.className=cls;parent.append(el)
+ return el
+}
+function action(parent,label,fn,cls='line'){
+ const b=element(parent,'button',label,cls)
+ b.onclick=fn
+ return b
+}
+function evidence(parent,rows){
+ const wrap=element(parent,'div','','evidence')
+ for(const r of new Set(rows))action(wrap,clock(r.t),()=>inspect(r))
+}
+function renderTracks(){
+ const {tracks,total,multi,usable,ambiguous,rejected,focused,stops=[],excluded=[]}=session
+ const panel=$('samples')
+ panel.replaceChildren()
+ const mode=$('mode').value
+ const unsure=focused||multi>0||tracks.length>1||ambiguous>0||rejected>0||session.verified||session.conflicts
+ status((focused?'Full 局部跟踪结束 · 24':'Lite 已扫描全片 · 约 12')+' 次采样/秒 · '+total+' 个时点中 '+usable+' 个可定位躯干。'+
+  (session.fullCalls?'Full 局部推理 '+session.fullCalls+' 次。':'')+
+  (session.retries?'同帧复核 '+session.retries+' 次，双尺度结果一致且关键点可用 '+(session.verified||0)+' 次。':'')+
+  (multi?'检测到多人（'+multi+' 帧）。':'')+(ambiguous?'已排除位置重叠或匹配不明的候选。':'')+
+  (rejected?'已排除过小、遮挡或结构异常的骨架。':'')+
+  (!tracks.length?'无法判断。可在清晰帧重新框选。':unsure?'请在动作报告中核对目标身份。':'请回看骨架核对目标。'))
+ for(const stop of stops)element(panel,'p',clock(stop.t)+' · '+stop.reason+'，该方向已停止。未跨过中断继续关联。','notice')
+ if(excluded.length){
+  const first=excluded.reduce((a,b)=>a.t<b.t?a:b)
+  element(panel,'p','仅保留肩髋定位的时点共 '+excluded.length+' 个，首次在 '+clock(first.t)+'（'+first.joint+'位置冲突）。这些时点不提供关节角度或动作证据，前后分段判断。','notice')
+ }
+ if(!tracks.length){
+  element(panel,'p','没有可分辨的连续目标。请检查肩髋是否可见，避开多人重叠，尝试框选一人全身。无法判断动作阶段。')
+  return
+ }
+ if(focused&&usable<9){
+  element(panel,'p','连续跟踪不足三分之一秒，无法判断动作。请换一帧重新框选。')
+  return
+ }
+ const coverage=element(panel,'div','','coverage')
+ function describe(rows){
+  coverage.replaceChildren()
+  const groups=DunkMotion.runs(rows,mode)
+  const count=groups.reduce((n,g)=>n+g.length,0)
+  const longest=groups.reduce((a,b)=>a.length>=b.length?a:b,[])
+  const span=rows.at(-1).t-rows[0].t
+  element(coverage,'strong','目标连续跟踪 '+span.toFixed(2)+' 秒 / 全片 '+clip.duration.toFixed(2)+' 秒')
+  element(coverage,'p','该段中符合当前动作关键点条件的采样为 '+count+' / '+rows.length+'。'+
+   (longest.length?'最长连续可用区间 '+clock(longest[0].t)+' – '+clock(longest.at(-1).t)+'。':'无可用区间。')+
+   '缺失处不插值，不跨段判断。','muted')
+  const strip=element(coverage,'div','','coverageStrip')
+  strip.setAttribute('aria-hidden','true')
+  for(const g of groups){
+   const mark=element(strip,'span','')
+   mark.style.left=100*g[0].t/clip.duration+'%'
+   mark.style.width=100*(g.at(-1).t-g[0].t)/clip.duration+'%'
+  }
+  element(coverage,'small','绿色为该目标关键点可用区间，灰色为其余时间。覆盖不代表动作已识别。')
+  if(rows.some(r=>!r.coreOnly&&r.verifiedModes&&!r.verifiedModes.includes(mode))){
+   element(coverage,'p','部分复核帧缺少当前模式所需的证据，已排除。可选好动作后重新分析。','muted')
+  }
+ }
+ describe(tracks[0])
+ const report=element(panel,'div','')
+ function showTrack(rows,n){
+  report.replaceChildren()
+  const events=DunkMotion.training(rows,mode)
+  autoCuts(events,rows)
+  element(report,'h3','片段 '+(n+1)+' · '+rows.length+' 帧')
+  element(report,'p',clock(rows[0].t)+' – '+clock(rows.at(-1).t)+'。点击时间回看骨架，若目标变化请忽略该段。','muted')
+  element(report,'p','仅采用可见度估计至少 70% 且在画面内的相关点。可见度不代表阶段正确率。时间为采样位置，可能漏掉短动作或跟错人。','muted')
+  const valid=DunkMotion.runs(rows,mode).reduce((n,g)=>n+g.length,0)
+  if(!events.length){
+   element(report,'p','动作无法可靠判断。'+(mode==='dunk'?valid+' 帧可见双膝、踝和脚尖，未找到有前后参照的完整升降轨迹。':mode==='clean'?'未找到连续清晰的低位提拉、腕部移向肩高和髋部回落序列。':'没有满足可见性和连续位移条件的观察。'),'notice')
+   evidence(report,[rows[0],rows[Math.floor(rows.length/2)],rows.at(-1)])
+  }
+  events.forEach((phases,i)=>{
+   element(report,'h3',({dunk:'疑似跳跃 ',clean:'疑似高翻序列 ',other:'运动观察 '})[mode]+(i+1))
+   if(mode==="dunk" && phases.length===3)element(report,'p','助跑无法判断，起跳前的连续位移或双踝交替证据不足。','muted')
+   for(const p of phases){
+    const card=element(report,'section','','phaseCard')
+    element(card,'strong',p.name+' · '+clock(p.frames[0].t)+' – '+clock(p.frames.at(-1).t))
+    element(card,'p',p.note)
+    evidence(card,p.frames)
+    if(p.drill)element(card,'p','练习建议 · '+p.drill,'practice')
+   }
+  })
+ }
+ if(!unsure){showTrack(tracks[0],0);return}
+ const picker=document.createElement('div')
+ panel.prepend(picker)
+ element(picker,'p',(focused?'框选帧 '+clock(session.anchor)+'。':'多人或轨迹不确定。')+'请分别查看下列骨架，核对是否始终是同一人。若有错位或换人，请重新框选。只分析确认过的连续片段。','notice')
+ const select=element(picker,'select','')
+ select.setAttribute('aria-label','选择目标片段')
+ tracks.forEach((a,i)=>{
+  const r=a[Math.floor(a.length/2)]
+  select.add(new Option('#'+(i+1)+' · 距左 '+Math.round((r.points[23].x+r.points[24].x)*50)+'% · '+clock(a[0].t)+' – '+clock(a.at(-1).t),i))
+ })
+ const tools=element(picker,'div','','evidence')
+ function reviewIdentity(){
+  tools.replaceChildren()
+  const n=select.selectedIndex,a=tracks[n]
+  const checks=new Set([a[0],a[Math.floor(a.length/2)],a.at(-1)])
+  if(focused)checks.add(a.find(r=>r.t===session.anchor))
+  const retried=a.find(r=>r.coreOnly)||a.find(r=>r.verifiedModes)
+  if(retried)checks.add(retried)
+  const seen=new Set()
+  for(const r of [...checks].sort((a,b)=>a.t-b.t)){
+   const label=clock(r.t)+(r.coreOnly?' · 仅肩髋':r.verifiedModes?' · 同帧复核':'')
+   const b=action(tools,label,async()=>{
+    if(await inspect(r)&&tools.contains(b)){
+     seen.add(r);b.classList.add('checked');b.textContent='✓ '+label
+     confirmButton.disabled=seen.size!==checks.size
+    }
+   })
+  }
+  const confirmButton=action(tools,'确认同一人并分析',()=>{
+   if(seen.size===checks.size&&n===select.selectedIndex)showTrack(a,n)
+  },'orange')
+  confirmButton.disabled=true
+ }
+ reviewIdentity()
+ select.onchange=()=>{autoCuts([]);report.replaceChildren();clearPose();describe(tracks[select.selectedIndex]);reviewIdentity()}
+}
+$('detect').onclick=async()=>{
+ if(job||demo())return
+ stop();clearPose()
+ const id=epoch,t=now()
+ $('analysis').textContent='正在识别当前帧…'
+ try{
+  const model=await getModel()
+  if(id!==epoch||!await decoded(video,()=>id===epoch))return
+  paintPose(evaluate(detector(video)(model),video.videoWidth,video.videoHeight,t))
+ }catch{if(id===epoch)$('analysis').textContent='单帧识别失败，请检查视频和本地模型。'}
+}
+$('scan').onclick=()=>analyze()
+$('mode').onchange=()=>{
+ const mode=$('mode').value
+ $('scope').textContent={
+  dunk:'扣篮 · 按连续髋脚轨迹寻找跳跃，可切换动作复用全片采样。',
+  clean:'高翻 · 仅根据双腕、肩髋和腿部轨迹推断阶段。不能追踪杠铃、判断负重或确认技术问题。遮挡或起身证据不足时省略相应判断。',
+  other:'其他动作 · 暂无专项技术规则。仅观察清晰可见的髋部相对画面变化，不诊断动作。'
+ }[mode]
+ $('phase').replaceChildren(...(mode==='dunk'?phases:mode==='clean'?['提拉','接杠','起身','其他']:['其他']).map(v=>new Option(v,v)))
+ clearPose();autoCuts([])
+ if(session)renderTracks()
+}
+$('force').oninput=()=>$('rate').textContent=''
+$('calc').onclick=()=>{
+ const r=DunkMotion.forceRate($('force').value)
+ $('rate').textContent=r?'区间平均变化率 = '+r.df.toFixed(2)+' N ÷ '+r.dt.toFixed(2)+' ms × 1000 = '+r.rate.toFixed(2)+' N/s。仅基于输入，含义取决于传感器方向和所选区间。':'请至少输入两行有效实测值，时间须严格递增。'
+}
+if(typeof initEditor==='function' && typeof DunkMotion!=='undefined'){
+ initEditor();selectClip(clip);$('mode').onchange();show('home')
+ $('startup').hidden=true
+}
+
+
