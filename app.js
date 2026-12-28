@@ -1305,29 +1305,76 @@ $('ratePlot').onclick=e=>{
 // Training plans use local calendar dates, independent of clip and pose state.
 const planKey='dunk.plan.v1'
 const dayPlus=(date,n)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10)
+// [display name, unit, optional generic trial load]. No personal weights in the public bundle.
+const loads={
+ kgClean:['膝上悬垂高翻','杠铃总重'],
+ kgA:['全蹲 A','杠铃总重'],
+ kgB:['全蹲 B','杠铃总重'],
+ kgSplit:['保加利亚分腿蹲','哑铃每手',0],
+ kgPress:['坐姿哑铃推举','哑铃每手',5],
+ kgRow:['胸托哑铃划船','哑铃每手',8],
+ kgThrust:['杠铃臀推','杠铃总重',20],
+ kgCurl:['俯卧腿弯举','器械刻度',5],
+ kgCalf:['站姿提踵','哑铃每手',0]
+}
+const warm=['快走、踝关节前移、徒手深蹲','10 分钟',null,'连续热身','从慢到快，再给主项单独做递增热身组。']
+const courtWarm=['慢跑、动态弓步、低强度助跑','15 分钟',null,'连续热身','先走后跑，逐步提高节奏。']
+const easy=['轻松步行与肩踝活动','8 分钟',null,'按需休息','只做舒适范围内的动作。']
+const dead=['仰卧死虫式','2 × 8 / 侧',null,'45 秒','对侧手脚缓慢伸展，躯干保持稳定。']
 const upper=['上肢＋核心','上肢','40–50 分钟',[
- ['动态热身','8 分钟'],['推举','3 × 6'],['引体向上或辅助引体','3 × 5'],['胸托划船','3 × 8'],['死虫式','2 × 8 / 侧'],['侧桥','2 × 20 秒 / 侧']]]
+ ['快走、肩绕环、靠墙滑臂','8 分钟',null,'连续热身','肩部活动后先做轻量推举。'],
+ ['有靠背坐姿哑铃推举','3 × 6','kgPress','90 秒','背部贴稳靠垫，避免靠后仰借力。'],
+ ['正握引体向上','3 × 5',null,'90–120 秒','不摆动借力，做不到可用弹力带辅助。'],
+ ['上斜凳胸托哑铃划船','3 × 8','kgRow','90 秒','胸贴凳面，向髋部方向拉肘。'],
+ dead,['屈肘侧桥','2 × 20 秒 / 侧',null,'45 秒','肩、髋、踝尽量连成一线。']]]
 const rest=['休息','休息','不补课',[['休息与恢复','不安排负重或跳跃'],['记录恢复感受','睡前回顾']]]
 const cycle=[
- ['高翻＋下肢力量 A','下肢 A','40–50 分钟',[['动态热身','10 分钟'],['膝上悬垂高翻','4 × 2','kgClean'],['全蹲','3 × 4','kgA'],['保加利亚分腿蹲','2 × 6 / 侧']]],
+ ['高翻＋下肢力量 A','下肢 A','40–50 分钟',[warm,
+ ['膝上悬垂高翻','4 × 2','kgClean','2–3 分钟','从膝上起杠，保持杠铃靠近身体。速度明显下降时结束该组。'],
+ ['杠铃后蹲（全蹲 A）','3 × 4','kgA','3 分钟','逐级热身后再做工作组，保留约 3 次余力。'],
+ ['保加利亚分腿蹲','2 × 6 / 侧','kgSplit','90 秒','后脚架凳，先自重练稳，左右各完成一次算一组。']]],
  upper,
- ['助跑技术＋扣篮','助跑','30–40 分钟',[['动态热身','15 分钟'],['Pogo 踝跳','2 × 15'],['倒数第二步专项','3 × 3'],['三步助跑摸高','3 × 2'],['全程助跑摸高','2 × 2'],['正式扣篮','8–10 次']]],
+ ['助跑技术＋扣篮','助跑','30–40 分钟',[courtWarm,
+ ['双脚 Pogo 小幅踝跳','2 × 15',null,'60 秒','小幅连续弹跳，落地轻。'],
+ ['倒数第二步跨步接制动步','3 × 3',null,'60 秒','低速走位，先练步幅和节奏。'],
+ ['三步助跑双脚起跳摸高','3 × 2',null,'90 秒','固定起跑点，回看最后两步和摆臂。'],
+ ['全程助跑双脚起跳摸高','2 × 2',null,'2 分钟','保持同一起跑线，对比触点。'],
+ ['持球助跑扣篮','8–10 次',null,'每次 60–90 秒','用常用篮球，动作质量下降就结束，不追次数。']]],
  rest,
- ['下肢力量 B＋后链','下肢 B','45–55 分钟',[['动态热身','10 分钟'],['全蹲','3 × 3','kgB'],['臀推','2 × 8'],['腿弯举','2 × 8'],['提踵','2 × 12']]],
+ ['下肢力量 B＋后链','下肢 B','45–55 分钟',[warm,
+ ['杠铃后蹲（全蹲 B）','3 × 3','kgB','3–4 分钟','先用轻重量递增热身，保持动作稳定，不做极限组。'],
+ ['靠凳杠铃臀推','2 × 8','kgThrust','90 秒','顶部停顿，避免过度挺腰。'],
+ ['器械俯卧腿弯举','2 × 8','kgCurl','90 秒','按本机最轻可控档试起，慢速放回。'],
+ ['双脚站姿提踵','2 × 12','kgCalf','60 秒','扶稳后抬起脚跟，控制下放。']]],
  upper,
- ['摸高＋扣篮＋增强式训练','摸高','35–45 分钟',[['动态热身','15 分钟'],['助跑制动练习','3 × 2'],['助跑摸高','3 × 2'],['扣篮','6 次'],['低箱跳，走下箱','2 × 3']]],
+ ['摸高＋扣篮＋增强式训练','摸高','35–45 分钟',[courtWarm,
+ ['三步助跑双脚制动定住','3 × 2',null,'60 秒','最后一步停稳，不起跳。'],
+ ['全程助跑双脚起跳摸高','3 × 2',null,'2 分钟','每次单独完成，记录触点。'],
+ ['持球助跑扣篮','6 次',null,'每次 90 秒','逐次复位，留意落地稳定性。'],
+ ['双脚原地跳上低箱','2 × 3',null,'2 分钟','仅在仍能稳定落地时做，逐次走下，不跳下。']]],
  rest
 ]
 const lightTasks=[
- [['动态热身','8 分钟'],['徒手髋铰链练习','2 × 6'],['徒手分腿蹲','2 × 5 / 侧']],
- [['轻松热身','8 分钟'],['轻阻力胸托划船','2 × 8'],['死虫式','2 × 6 / 侧']],
- [['动态热身','10 分钟'],['倒数第二步走位','2 × 3'],['三步助跑到定点停步','2 × 2，不起跳']],
+ [easy,['徒手髋铰链练习','2 × 6',null,'60 秒','臀部向后移动。'],['徒手分腿蹲','2 × 5 / 侧',null,'60 秒','双脚着地，控制下降。']],
+ [easy,['俯卧胸托徒手收肩胛','2 × 8',null,'60 秒','不耸肩，轻轻向后收拢。'],[dead[0],'2 × 6 / 侧',...dead.slice(2)]],
+ [easy,['倒数第二步慢速走位','2 × 3',null,'60 秒','只练节奏，不起跳。'],['三步助跑到定点停步','2 × 2',null,'60 秒','低速停稳，不起跳。']],
  rest[3],
- [['轻松热身','8 分钟'],['徒手臀桥','2 × 8'],['徒手提踵','2 × 10']],
+ [easy,['仰卧徒手臀桥','2 × 8',null,'60 秒','在舒适范围内抬髋。'],['扶墙双脚提踵','2 × 10',null,'60 秒','控制速度，缓慢放回。']],
  null,
- [['动态热身','10 分钟'],['助跑节奏走位','2 × 3'],['定点停步','2 × 2，不起跳']],
+ [easy,['慢速助跑节奏走位','2 × 3',null,'60 秒','不起跳。'],['双脚定点制动停步','2 × 2',null,'60 秒','只做低速停步。']],
  rest[3]
 ]
+function taskInfo([name,dose,key,pause,tip],weights){
+ let load=pause?'自重 · 额外 0 kg':''
+ if(name==='持球助跑扣篮')load='常用篮球 · 无额外负重'
+ if(key){
+  const [,unit,trial]=loads[key]
+  const custom=Number.isFinite(weights[key])&&(weights[key]>0||trial===0)
+  const kg=custom?weights[key]:trial
+  load=kg==null?unit+' · 待填工作重量':kg===0?'自重 · 额外 0 kg':unit+' '+kg+' kg'+(custom?'':'（试重示例）')
+ }
+ return [name,dose,load,pause,tip]
+}
 let planDate=today(),viewDay=0
 let planner=read(planKey,null)
 if(!planner?.anchor||!planner.logs||!planner.checks){
@@ -1379,7 +1426,7 @@ function dayPlan(date,state=planner){
  const title=off?'休息与恢复':light?['下肢 A · 徒手练习','上肢与核心','助跑步法','休息','后链 · 徒手练习','上肢与核心','助跑制动步法'][i]:name
  return {i,title,kind,badge:off?'休息日':light?'精简 · 约 20 分钟':time,
   why:(off&&cycle[i]!==rest?'原定'+name+'。':'')+(cycle[i]===rest&&a.level<2?'保留固定休息日，不顺延补课。':a.why)+(light&&state.level!=='normal'?' 当前为恢复模式，可在循环设置中修改。':''),
-  tasks:tasks.map(([label,dose,key])=>[label,key&&state.weights[key]?state.weights[key]+' kg · '+dose:dose])}
+  tasks:tasks.map(task=>taskInfo(task,state.weights))}
 }
 function savePlan(next){
  if(!write(planKey,next))return false
@@ -1404,10 +1451,14 @@ function renderPlan(){
  $('basePlan').open=false
  $('baseList').replaceChildren()
  element($('baseList'),'p',cycle[p.i][0]+' · '+cycle[p.i][2]+'（仅供对照）','muted')
- for(const [label,dose] of cycle[p.i][3])element($('baseList'),'div',label+' · '+dose)
+ for(const task of cycle[p.i][3]){
+  const [name,dose,load,pause]=taskInfo(task,planner.weights)
+  element($('baseList'),'div',[name,dose,load,pause].filter(Boolean).join(' · '))
+ }
+ $('editLoads').hidden=cycle[p.i]===rest
  $('planTasks').replaceChildren()
  const done=planner.checks[date]||[]
- p.tasks.forEach(([name,dose])=>{
+ p.tasks.forEach(([name,dose,load,pause,tip])=>{
   const label=element($('planTasks'),'label',''),input=element(label,'input','')
   input.type='checkbox';input.checked=done.includes(name);input.disabled=!!viewDay
   input.onchange=()=>{
@@ -1416,7 +1467,10 @@ function renderPlan(){
    if(savePlan({...planner,checks:{...planner.checks,[date]:list}}))renderPlan()
    else input.checked=!input.checked
   }
-  element(label,'span',name);element(label,'small',dose)
+  const lift=element(label,'span','','lift')
+  element(lift,'b',name)
+  element(lift,'em',[load,dose].filter(Boolean).join(' · '))
+  if(pause)element(lift,'small',(/^\d/.test(pause)?'组间休息 ':'')+pause+' · '+tip)
  })
  $('planCount').textContent=viewDay?'预览 · 当天可勾选':'完成 '+p.tasks.filter(([n])=>done.includes(n)).length+' / '+p.tasks.length
  $('planCheck').textContent=viewDay?'回到今天':'填写训练感受 ↓'
@@ -1445,12 +1499,29 @@ function loadDiary(){
  $('saveFeeling').textContent=f?'更新感受并调整明天':'保存感受并调整明天'
  $('cycleStart').value=cycleIndex(planDate)
  $('cycleLevel').value=planner.level
- for(const key of ['kgClean','kgA','kgB'])$(key).value=planner.weights[key]||''
+ for(const key of Object.keys(loads))$(key).value=planner.weights[key]||''
  renderPlan()
 }
 function refreshDay(){
  if(today()===planDate)return
  planDate=today();viewDay=0;loadDiary()
+}
+for(const [key,[name,unit,trial]] of Object.entries(loads)){
+ const label=element($('loadInputs'),'label',name+' · '+unit+' kg')
+ const input=element(label,'input','')
+ input.type='number';input.id=key;input.min=trial===0?'0':'0.1';input.max='500';input.step='any'
+ input.placeholder=trial==null?'填入工作重量':trial?'试重 '+trial:'自重 0'
+}
+$('editLoads').onclick=()=>{
+ $('planSetup').open=true
+ $('planSetup').scrollIntoView({block:'start'})
+}
+$('fillLoads').onclick=()=>{
+ const values=$('quickLoads').value.trim().split(/[\s,，、]+/).map(Number)
+ if(values.length!==3||values.some(v=>!Number.isFinite(v)||v<.1||v>500))return toast('请输入三个有效的公斤数，用空格隔开')
+ ;['kgClean','kgA','kgB'].forEach((key,i)=>$(key).value=values[i])
+ $('quickLoads').value=''
+ toast('已填入，请核对并保存设置')
 }
 cycle.forEach(([name],i)=>$('cycleStart').add(new Option('第 '+(i+1)+' 天 · '+name,i)))
 $('effort').add(new Option('请选择',''))
@@ -1463,12 +1534,13 @@ $('cycleForm').onsubmit=e=>{
  e.preventDefault()
  if(today()!==planDate){refreshDay();return}
  const weights={}
- for(const k of ['kgClean','kgA','kgB'])weights[k]=+$(k).value||0
+ if($('quickLoads').value.trim())return toast('请先点击「填入三个主项」并核对')
+ for(const k of Object.keys(loads))if($(k).value!=='')weights[k]=+$(k).value
  const anchor=dayPlus(planDate,-Number($('cycleStart').value))
  const checks={...planner.checks}
  if(cycleIndex(planDate)!==+$('cycleStart').value||planner.level!==$('cycleLevel').value)delete checks[planDate]
  if(!savePlan({...planner,anchor,weights,checks,level:$('cycleLevel').value}))return
- viewDay=0;renderPlan();$('planSetup').open=false;toast('已更新本机循环设置')
+ renderPlan();$('planSetup').open=false;$('dayCard').scrollIntoView({block:'start'});toast('已更新本机循环设置')
 }
 $('feelForm').onsubmit=e=>{
  e.preventDefault()

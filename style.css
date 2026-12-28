@@ -264,5 +264,16 @@ summary{cursor:pointer}
 #nextPlan{margin:16px 0;padding:14px;border-radius:12px;background:#f1f7f4;color:#224539}
 #nextPlan p{margin:6px 0}
 #planHistory details{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px;font-size:14px}
+#planTasks label{align-items:flex-start}
+#planTasks input{margin:2px 0}
+#planTasks .lift{display:grid;gap:4px;min-width:0;flex:1}
+#planTasks .lift small{margin:0;max-width:none;text-align:left;font-size:13px;line-height:1.5}
+#planTasks .lift b{font-weight:700}
+#planTasks .lift em{color:#a84215;font-size:14px;font-style:normal;font-weight:600}
+#loadInputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+#loadInputs label{margin:0;font-size:13px;display:flex;flex-direction:column;justify-content:space-between}
+#loadInputs input{padding:0 8px}
+#editLoads{margin:4px 0 10px;min-height:36px;color:#ab4117}
+#baseList div{padding:7px 0;border-top:1px solid var(--edge)}
 @media(max-width:960px){nav{gap:16px}.bar{gap:16px}}
 @media(max-width:680px){nav{gap:0}nav button{font-size:clamp(12px,3.6vw,15px)}#cycleDays{grid-template-columns:repeat(4,1fr);gap:5px}#cycleDays button{padding:7px 0}#planShortcut{font-size:14px;padding:14px 12px}#planTasks label{font-size:14px}#planTasks small{max-width:46%}}
