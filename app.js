@@ -26,6 +26,7 @@ function write(k,v){
 }
 let page='home'
 function show(p){
+ if(p!=='review'&&plateJob)resetPlate()
  stop();if(p!=='review'){editTask?.abort();$('output').pause()}page=p
  for(const id of ['home','review','stats'])$(id).hidden=id!==p
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p))
@@ -177,6 +178,7 @@ function seek(t){
  update()
 }
 function loop(){
+ syncPlate()
  if(demo())dt=Math.min(clip.duration,(performance.now()-started)/1000*parseFloat($('speed').value))
  update()
  if(demo()?dt>=clip.duration:video.ended||video.paused)stop()
@@ -221,6 +223,7 @@ function selectClip(c,decoder){
  pendingImport?.()
  $('importState').hidden=true
  opening++;stop();cancelScan();clearPose();clip=c;session=null;resetEditor();$('samples').replaceChildren()
+ resetPlate()
  $('clips').replaceChildren(...clips.map((v,i)=>new Option(v.name,i,false,v===clip)))
  $('jumpLinks').hidden=demo()
  $('targetTools').hidden=demo()
@@ -1089,9 +1092,10 @@ $('detect').onclick=async()=>{
 $('scan').onclick=()=>analyze()
 $('mode').onchange=()=>{
  const mode=$('mode').value
+ resetPlate()
  $('scope').textContent={
   dunk:'扣篮 · 按连续髋脚轨迹寻找跳跃，可切换动作复用全片采样。',
-  clean:'高翻 · 仅根据双腕、肩髋和腿部轨迹推断阶段。不能追踪杠铃、判断负重或确认技术问题。遮挡或起身证据不足时省略相应判断。',
+  clean:'高翻 · 人体阶段由双腕、肩髋和腿部估计。要看杠铃轨迹，在视频下点「标记圆心」。重量需手填，无法确认技术缺陷。',
   other:'其他动作 · 暂无专项技术规则。仅观察清晰可见的髋部相对画面变化，不诊断动作。'
  }[mode]
  $('phase').replaceChildren(...(mode==='dunk'?phases:mode==='clean'?['提拉','接杠','起身','其他']:['其他']).map(v=>new Option(v,v)))
@@ -1102,6 +1106,200 @@ $('force').oninput=()=>$('rate').textContent=''
 $('calc').onclick=()=>{
  const r=DunkMotion.forceRate($('force').value)
  $('rate').textContent=r?'区间平均变化率 = '+r.df.toFixed(2)+' N ÷ '+r.dt.toFixed(2)+' ms × 1000 = '+r.rate.toFixed(2)+' N/s。仅基于输入，含义取决于传感器方向和所选区间。':'请至少输入两行有效实测值，时间须严格递增。'
+}
+const plateLayer=document.createElement('canvas')
+plateLayer.id='plateLayer'
+$('stage').append(plateLayer)
+let plateJob=null,plateMark=null,plateData=null
+function plateMsg(s){$('plateMsg').textContent=s}
+function resetPlate(){
+ plateJob?.release();plateJob=plateMark=plateData=null
+ plateLayer.hidden=true;plateLayer.classList.remove('picking')
+ $('plate').hidden=demo()||$('mode').value!=='clean'
+ for(const id of ['plateProgress','plateRun','plateReset','plateResult','plateExportLabel','plateCut'])$(id).hidden=true
+ for(const id of ['plateExport','plateFixed','plateOK'])$(id).checked=false
+ $('plateLoad').value=$('plateSize').value=''
+ $('platePick').textContent='标记圆心'
+ plateMsg('暂停在清晰侧面，从杠铃片圆心拖到外缘一次。与人体分析独立。')
+}
+$('plateReset').onclick=resetPlate
+$('platePick').onclick=()=>{
+ if(plateJob||plateLayer.classList.contains('picking')){resetPlate();plateMsg('已取消。');return}
+ if(video.readyState<2||video.seeking)return plateMsg('请等画面解码后再标记。')
+ stop();clearPose();resetPlate()
+ const k=Math.min(1,840/Math.max(video.videoWidth,video.videoHeight))
+ plateLayer.width=Math.round(video.videoWidth*k);plateLayer.height=Math.round(video.videoHeight*k)
+ plateLayer.hidden=false;plateLayer.classList.add('picking')
+ $('platePick').textContent='取消标记'
+ plateMsg('在原画面按住圆心，拖至圆片外沿。绿圈应贴合完整轮廓，可重新拖动。')
+ $('stage').scrollIntoView({block:'center'})
+}
+function platePoint(e){
+ const p=pointerPosition(e)
+ return {x:p.x*plateLayer.width,y:p.y*plateLayer.height}
+}
+plateLayer.onpointerdown=e=>{
+ if(!e.isPrimary||video.seeking)return
+ stop();plateLayer.setPointerCapture(e.pointerId)
+ plateMark={...platePoint(e),t:video.currentTime,r:0}
+ $('plateRun').hidden=true
+}
+plateLayer.onpointermove=e=>{
+ if(!plateMark||!plateLayer.hasPointerCapture(e.pointerId))return
+ const p=platePoint(e),m=plateMark
+ m.r=Math.hypot(p.x-m.x,p.y-m.y)
+ const c=plateLayer.getContext('2d')
+ c.clearRect(0,0,plateLayer.width,plateLayer.height)
+ c.strokeStyle='#22ff98';c.lineWidth=3
+ for(const radius of [m.r,3]){c.beginPath();c.arc(m.x,m.y,radius,0,2*Math.PI);c.stroke()}
+}
+plateLayer.onpointerup=e=>{
+ if(!e.isPrimary||!plateMark)return
+ plateLayer.onpointermove(e)
+ $('plateRun').hidden=plateMark.r<10
+ plateMsg(plateMark.r<10?'圆片太小，请选更清晰的画面。':'请确认绿圈贴合外缘，再开始跟踪。')
+}
+plateLayer.onpointercancel=resetPlate
+function plateGray(v,ctx,w,h){
+ ctx.drawImage(v,0,0,w,h)
+ const data=ctx.getImageData(0,0,w,h).data,gray=new Uint8Array(w*h)
+ for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]*3+data[i*4+1]*6+data[i*4+2])/10
+ return gray
+}
+$('plateRun').onclick=async()=>{
+ const m=plateMark,w=plateLayer.width,h=plateLayer.height
+ if(!m||plateJob)return
+ if(Math.abs(video.currentTime-m.t)>.01)return plateMsg('画面已变，请在当前帧重新标记。')
+ const v=document.createElement('video'),c=document.createElement('canvas')
+ c.width=w;c.height=h
+ const ctx=c.getContext('2d',{willReadFrequently:true})
+ v.muted=true;v.playsInline=true;v.preload='auto';v.src=clip.url
+ const task=plateJob={release(){v.pause();v.removeAttribute('src');v.load()}}
+ const active=()=>task===plateJob,progress=$('plateProgress')
+ $('platePick').textContent='取消跟踪';$('plateRun').hidden=true
+ plateLayer.classList.remove('picking')
+ const stops=[]
+ try{
+  const track=DunkMotion.plateTracker(w,h,m.r)
+  progress.hidden=false;progress.value=0;progress.max=Math.ceil(clip.duration*30)+1
+  plateMsg('正在核对圆片外缘…')
+  if(!await decoded(v,active))return
+  async function read(t){
+   v.currentTime=t
+   if(!await decoded(v,active)||!active()||Math.abs(v.currentTime-t)>.018)throw Error('decode')
+   progress.value++
+   return plateGray(v,ctx,w,h)
+  }
+  const seed={...track.start(await read(m.t),m.x,m.y),t:m.t}
+  async function follow(dir){
+   const part=[]
+   let prev=seed,prior
+   for(let i=1;active();i++){
+    const t=m.t+dir*i/30
+    if(t<0||t>=clip.duration-.001)break
+    const point=track.next(await read(t),prev,prior)
+    if(!point){stops.push(clock(t));break}
+    prior=prev;prev={...point,t};part.push(prev)
+    plateMsg('跟踪片心 · '+(dir>0?'往片尾 ':'往片头 ')+clock(t)+' · 已检查 '+progress.value+' 个时点')
+    if(i%3===0)await delay(5)
+   }
+   return part
+  }
+  const after=await follow(1),before=await follow(-1)
+  if(!active())return
+  const rows=[...before.reverse(),seed,...after]
+  if(rows.length<9)throw Error('连续匹配不足 9 个时点，无法绘图。请换清晰的侧面画面重新标记。')
+  plateData={rows,w,h,r:m.r,original:video.videoHeight/h}
+  $('plateResult').hidden=false
+  plateMsg('已跟踪 '+clock(rows[0].t)+' – '+clock(rows.at(-1).t)+'。'+(stops.length?'在 '+stops.join('、')+' 处匹配不确定，已停止。':'')+'请慢放核对片心，若偏移请重新标记。')
+  refreshPlate()
+ }catch(e){
+  if(active())plateMsg(e.message==='decode'?'无法连续解码，不输出轨迹。请换原速视频。':e.message)
+ }finally{
+  if(active()){
+   task.release();plateJob=null;progress.hidden=true
+   $('platePick').textContent='重新标记';$('plateReset').hidden=false
+  }
+ }
+}
+function refreshPlate(){
+ const d=plateData
+ if(!d)return
+ const cm=+$('plateSize').value,ok=$('plateOK').checked
+ const metric=ok&&$('plateFixed').checked&&cm>0&&$('plateSize').checkValidity()
+ d.unit=metric?'m/s':'px/s';d.digits=metric?2:0
+ d.load=$('plateLoad').checkValidity()&&+$('plateLoad').value>0?+$('plateLoad').value+' kg':''
+ const scale=metric?cm/(200*d.r):d.original
+ d.rates=DunkMotion.plateRates(d.rows,scale)
+ const first=d.rows[0],last=d.rows.at(-1)
+ d.average=(first.y-last.y)*scale/(last.t-first.t)
+ const top=d.rates.reduce((a,b)=>a.v>b.v?a:b),bottom=d.rates.reduce((a,b)=>a.v<b.v?a:b)
+ d.limit=Math.max(Math.abs(top.v),Math.abs(bottom.v),metric ? .1 : 1)
+ $('plateCut').hidden=$('plateExportLabel').hidden=!ok
+ if(!ok)$('plateExport').checked=false
+ const box=$('plateStats');box.replaceChildren()
+ element(box,'strong','整段均值 '+d.average.toFixed(d.digits)+' '+d.unit)
+ for(const [name,s] of [['最大',top],['最小',bottom]]){
+  action(box,name+' '+s.v.toFixed(d.digits)+' '+d.unit+' · '+clock(s.t),()=>{seek(s.t);$('stage').scrollIntoView({block:'center'})})
+ }
+ syncPlate()
+}
+$('plateCut').onclick=()=>{
+ if(!plateData||!$('plateOK').checked)return
+ const a=plateData.rows[0].t,b=plateData.rows.at(-1).t
+ if(!cuts.some(c=>c.a===a&&c.b===b)){
+  invalidate();modified=true;cuts.push({a,b});drawCuts()
+ }
+ $('plateExport').checked=true
+ $('editor').scrollIntoView({block:'start'})
+}
+for(const id of ['plateSize','plateLoad','plateOK','plateFixed'])$(id).oninput=refreshPlate
+function drawPlatePath(ctx,d,t){
+ const a=d.rows
+ if(t<a[0].t-.001||t>a.at(-1).t+.001)return
+ ctx.save();ctx.strokeStyle='#22fa87';ctx.lineWidth=Math.max(2,d.w/170)
+ ctx.lineJoin='round';ctx.beginPath()
+ let last=a[0]
+ for(const p of a){if(p.t>t+.001)break;ctx.lineTo(p.x,p.y);last=p}
+ ctx.stroke();ctx.beginPath();ctx.arc(last.x,last.y,Math.max(4,d.w/100),0,Math.PI*2);ctx.stroke()
+ ctx.restore()
+}
+function drawRate(ctx,d,t){
+ const a=d.rows,start=a[0].t,end=a.at(-1).t
+ const x=s=>74+(s-start)/(end-start)*616
+ ctx.fillStyle='#101619';ctx.fillRect(0,0,720,238)
+ ctx.font='23px sans-serif';ctx.fillStyle='#eaf3f4'
+ const current=d.rates.find(p=>Math.abs(p.t-t)<=1/60)
+ ctx.fillText('竖直估算  '+(current?current.v.toFixed(d.digits):'—')+' '+d.unit+'    '+d.load,18,32)
+ ctx.font='19px sans-serif'
+ ctx.fillText('均值 '+d.average.toFixed(d.digits),395,32,145)
+ ctx.fillText(clock(t),555,32)
+ ctx.font='18px sans-serif';ctx.fillStyle='#9fadb6'
+ for(const i of [-1,0,1]){
+  const y=126-i*62
+  ctx.fillText((d.limit*i).toFixed(d.digits),6,y+6,64)
+  ctx.fillRect(74,y,616,1)
+ }
+ ctx.fillText(start.toFixed(2)+' s',74,224);ctx.fillText(end.toFixed(2)+' s',610,224)
+ ctx.beginPath();ctx.lineWidth=4;ctx.strokeStyle='#ff574f'
+ for(const p of d.rates)ctx.lineTo(x(p.t),126-p.v/d.limit*62)
+ ctx.stroke()
+ if(t>=start&&t<=end){ctx.fillStyle='#22fa87';ctx.fillRect(x(t),52,3,149)}
+}
+function syncPlate(){
+ if(!plateData)return
+ const c=plateLayer.getContext('2d')
+ c.clearRect(0,0,plateData.w,plateData.h)
+ drawPlatePath(c,plateData,video.currentTime)
+ drawRate($('ratePlot').getContext('2d'),plateData,video.currentTime)
+}
+video.addEventListener('seeked',syncPlate)
+video.addEventListener('timeupdate',syncPlate)
+$('ratePlot').onclick=e=>{
+ if(!plateData)return
+ const a=plateData.rows,b=e.currentTarget.getBoundingClientRect()
+ const fraction=Math.min(1,Math.max(0,((e.clientX-b.left)*720/b.width-74)/616))
+ seek(a[Math.round(fraction*(a.length-1))].t)
 }
 if(typeof initEditor==='function' && typeof DunkMotion!=='undefined'){
  initEditor();selectClip(clip);$('mode').onchange();show('home')

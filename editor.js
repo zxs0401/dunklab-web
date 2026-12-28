@@ -115,9 +115,24 @@ async function runCuts(exporting,list){
    const ratio=+$('ratio').value||v.videoWidth/v.videoHeight
    canvas.width=2*Math.max(1,Math.round(640*Math.min(1,ratio)))
    canvas.height=2*Math.max(1,Math.round(640*Math.min(1,1/ratio)))
-   const scale=Math.min(canvas.width/v.videoWidth,canvas.height/v.videoHeight)
+   const overlay=$('plateExport')?.checked&&$('plateOK')?.checked&&typeof plateData!=='undefined'&&plateData?{...plateData}:null
+   if(overlay&&!list.some(c=>c.b>overlay.rows[0].t&&c.a<overlay.rows.at(-1).t)){
+    msg('所选片段没有杠铃轨迹，请调整起止或关闭轨迹叠加。');return
+   }
+   const chartW=overlay?Math.min(canvas.width,canvas.height*.84):0
+   const area=canvas.height-chartW*238/720
+   const scale=Math.min(canvas.width/v.videoWidth,area/v.videoHeight)
    const w=v.videoWidth*scale,h=v.videoHeight*scale
-   paint=()=>{ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(v,(canvas.width-w)/2,(canvas.height-h)/2,w,h)}
+   paint=()=>{
+    const x=(canvas.width-w)/2,y=(area-h)/2
+    ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(v,x,y,w,h)
+    if(overlay&&v.currentTime>=overlay.rows[0].t&&v.currentTime<=overlay.rows.at(-1).t){
+     ctx.save();ctx.translate(x,y);ctx.scale(w/overlay.w,h/overlay.h)
+     drawPlatePath(ctx,overlay,v.currentTime);ctx.restore()
+     ctx.save();ctx.translate((canvas.width-chartW)/2,area);ctx.scale(chartW/720,chartW/720)
+     drawRate(ctx,overlay,v.currentTime);ctx.restore()
+    }
+   }
    const media=canvas.captureStream(30)
    if(sound)media.addTrack(streams[0].getAudioTracks()[0])
    streams.push(media)

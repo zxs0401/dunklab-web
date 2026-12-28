@@ -494,7 +494,73 @@ const DunkMotion=(()=>{
   const dt=+rows.at(-1)[0]-rows[0][0],df=+rows.at(-1)[1]-rows[0][1],rate=df*1000/dt
   return [df,dt,rate].every(Number.isFinite)?{df,dt,rate}:null
  }
- return {tracker,events,training,forceRate,visible,remap,focus,verifyFrame,needsReview,runs,findTargets,torsoMotion,candidateBox}
+ // Fixed camera. Search for one user-selected circular plate, never for wrists.
+ function plateTracker(w,h,r){
+  if(!Number.isFinite(r)||r<10||r>Math.min(w,h)*.46)throw Error('请选完整、清晰的杠铃片，半径至少 10 个分析像素。')
+  const rays=Array.from({length:16},(_,i)=>{
+   const a=i*Math.PI/8
+   return [.36,.73,.90,.97,1.04,1.12].map(k=>Math.round(Math.sin(a)*r*k)*w+Math.round(Math.cos(a)*r*k))
+  })
+  let seed
+  function score(data,x,y,init=false){
+   x=Math.round(x);y=Math.round(y)
+   const m=Math.ceil(r*1.13)
+   if(x<m||y<m||x>=w-m||y>=h-m)return
+   const pos=x+y*w
+   let edges=0,contrast=0,drift=0,agree=0
+   const values=init?[]:null
+   for(let i=0;i<16;i++){
+    const q=rays[i],inner=data[pos+q[2]],outer=data[pos+q[5]]
+    const edge=Math.abs(inner-outer)
+    if(edge>=22)edges++
+    contrast+=Math.min(90,edge)+Math.min(90,Math.abs(data[pos+q[3]]-data[pos+q[4]]))
+    for(let j=0;j<3;j++){
+     const z=data[pos+q[j]]
+     if(init)values.push(z)
+     else{
+      const diff=Math.abs(z-seed[i*3+j])
+      drift+=Math.min(100,diff)
+      if(diff<38)agree++
+     }
+    }
+   }
+   if(edges<10||(!init&&(agree<33||drift/48>32)))return
+   return {x,y,quality:contrast/32-drift/24,values}
+  }
+  function start(data,x,y){
+   const s=score(data,x,y,true)
+   if(!s)throw Error('片缘不够清晰。请从正中心拖到外缘，确保完整圆片在画面内。')
+   seed=s.values
+   return {x:s.x,y:s.y}
+  }
+  function next(data,prev,prior){
+   const x=prev.x+(prior?prev.x-prior.x:0),y=prev.y+(prior?prev.y-prior.y:0)
+   const candidates=[],step=Math.max(1,Math.floor(r*.06)),range=Math.ceil(r*.85)
+   for(let dy=-range;dy<=range;dy+=step)for(let dx=-range;dx<=range;dx+=step){
+    const s=score(data,x+dx,y+dy)
+    if(s&&s.quality>4)candidates.push(s)
+   }
+   candidates.sort((a,b)=>b.quality-a.quality)
+   let best=candidates[0]
+   if(!best)return
+   const origin=best
+   for(let j=-step;j<=step;j++)for(let i=-step;i<=step;i++){
+    const s=score(data,origin.x+i,origin.y+j)
+    if(s&&s.quality>best.quality)best=s
+   }
+   if(best.quality<12||Math.hypot(best.x-x,best.y-y)>.72*r||
+     Math.hypot(best.x-prev.x,best.y-prev.y)>.84*r||
+     candidates.some(s=>s.quality>=best.quality-8&&Math.hypot(s.x-best.x,s.y-best.y)>.38*r))return
+   return {x:best.x,y:best.y}
+  }
+  return {start,next}
+ }
+ function plateRates(rows,scale){
+  if(rows.length<9||!(scale>0&&Number.isFinite(scale)))return []
+  if(rows.some((r,i)=>!Number.isFinite(r.t+r.y)||i&&(r.t<=rows[i-1].t||r.t-rows[i-1].t>.05)))return []
+  return rows.slice(2,-2).map((r,i)=>({t:r.t,v:(rows[i].y-rows[i+4].y)*scale/(rows[i+4].t-rows[i].t)}))
+ }
+ return {tracker,events,training,forceRate,visible,remap,focus,verifyFrame,needsReview,runs,findTargets,torsoMotion,candidateBox,plateTracker,plateRates}
 })()
 if(typeof module!=='undefined')module.exports=DunkMotion
 

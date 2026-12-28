@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=mov3"><script defer src="motion.js?v=scan6"></script><script defer src="editor.js"></script><script defer src="app.js?v=cache1"></script></head>
+<title>DunkLab · 训练动作分析</title><link rel="stylesheet" href="style.css?v=plate1"><script defer src="motion.js?v=plate1"></script><script defer src="editor.js?v=plate1"></script><script defer src="app.js?v=plate1"></script></head>
 <body>
 <header><div class="wrap bar"><button id="logo" data-page="home"><svg viewBox="0 0 40 40" width="38" height="38"><circle cx="20" cy="20" r="19" fill="#ff6025"/><g fill="none" stroke="#171819" stroke-width="2.3" transform="rotate(32 20 20)"><path d="M20 1V39M1 20H39M8 5Q24 20 8 35M32 5Q16 20 32 35"/></g></svg>DunkLab</button>
 <nav><button data-page="home">训练总览</button><button data-page="review">视频复盘</button><button data-page="stats">训练数据</button></nav>
@@ -45,6 +45,23 @@
 </article><div class="reviewGrid">
 <article>
 <div id="stage"><video playsinline preload="auto"></video><canvas id="bones" hidden></canvas><div id="targetLayer" hidden><div id="targetRect" hidden></div></div><div id="demo"><b class="tag">示例动画</b><div id="ball"></div></div></div>
+<section id="plate" hidden>
+<div class="head"><strong>高翻 · 杠铃片轨迹</strong><button class="line" id="platePick">标记圆心</button></div>
+<p id="plateMsg" role="status">暂停在清晰侧面，从杠铃片圆心拖到外缘一次。与人体分析独立。</p>
+<div class="evidence"><button id="plateRun" class="orange" hidden>双向跟踪</button><button id="plateReset" class="line" hidden>清除轨迹</button></div>
+<progress id="plateProgress" hidden></progress>
+<div id="plateResult" hidden>
+<canvas id="ratePlot" width="720" height="238" aria-label="竖直速度估算，点按曲线回看"></canvas>
+<div id="plateStats" class="evidence"></div>
+<p class="muted">点曲线回看。向上为正，按视频时间约 0.13 秒窗口估算竖直速度。整段均值为净上移量除以时长，往返可接近零。静止时也可能有像素抖动。不能推算力、功率或发力速率。</p>
+<label><input type="checkbox" id="plateOK"> 已回看并确认绿色轨迹始终跟随同一片心</label>
+<button class="line" id="plateCut" hidden>将跟踪区间加入剪辑</button>
+<details><summary>标定与重量标注</summary>
+<div class="evidence"><label>实际片径 cm <input type="number" id="plateSize" min="1" max="150" step="any" placeholder="必填才换算"></label>
+<label>负重 kg <input type="number" id="plateLoad" min="0" max="1000" step="any" placeholder="可选"></label></div>
+<label><input type="checkbox" id="plateFixed"> 固定正侧机位、原速、圆片正对镜头且运动平面与镜头距离基本不变</label>
+<p>标定使用所画直径。透视、手选误差和帧率会影响结果。未确认时仅显示画面像素变化。</p></details>
+</div></section>
 <div id="time" class="foot"></div>
 <input id="seek" aria-label="视频进度" type="range" min="0" max="10000" value="0">
 <div class="controls"><button id="prev" class="line">上一帧</button><button id="toggle" class="black">播放</button><button id="next" class="line">下一帧</button><select id="speed" aria-label="播放速度"><option>0.25×</option><option>0.5×</option><option selected>1×</option><option>1.5×</option><option>2×</option></select></div>
@@ -73,6 +90,7 @@
 </div>
 <article id="editor" hidden>
 <div class="head"><h2>本地剪辑</h2><button id="addCut" class="line">从当前时间添加</button></div>
+<label id="plateExportLabel" hidden><input type="checkbox" id="plateExport"> 导出叠加绿色轨迹及速度图（仅已跟踪区间）</label>
 <p id="draft" class="muted"></p><div id="cuts"></div>
 <div class="evidence"><label>画幅 <select id="ratio"><option value="0">原画比例</option><option value="0.5625">竖屏 9∶16</option><option value="1.7777777777777777">横屏 16∶9</option><option value="1">方形 1∶1</option></select></label>
 <label>格式 <select id="codec"></select></label><button id="playCuts" class="line">预览顺序</button><button id="encode" class="orange">导出成片</button><button id="abortCut" class="line" hidden>取消</button></div>
