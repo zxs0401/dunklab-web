@@ -392,13 +392,59 @@ const DunkMotion=(()=>{
    }
   }
  }
+ // Search crops only propose a frame for manual identity selection. They never
+ // enter the tracker, phase rules or cut list, even if just one person appears.
+ function findTargets(read,width,height,t){
+  const aspect=width/height,side=Math.min(.76,aspect*.76)
+  const nx=Math.min(5,Math.ceil(aspect/side)),ny=Math.min(5,Math.ceil(1/side))
+  const out=[]
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+   const region=cropBox(side/2+i*(aspect-side)/(nx-1),side/2+j*(1-side)/(ny-1),side,aspect)
+   const found=read(region)
+   if(found.length!==1)continue
+   const r=body(found[0],aspect,t,Math.max(16/height,.009))
+   if(!r||out.some(q=>dist(q,r)<Math.min(q.s,r.s)*.5))continue
+   out.push(r)
+  }
+  return out
+ }
+ // Independent, image-space evidence only. Never turn these into phases or cuts.
+ function torsoMotion(rows){
+  const out=[]
+  for(let i=0;i+4<rows.length&&out.length<6;i++){
+   let j=i+4
+   while(j<rows.length&&rows[j].t-rows[i].t<.30)j++
+   if(j>=rows.length)break
+   const a=rows.slice(i,j+1),b=a[0],s=b.s
+   if(a.some((r,k)=>r.coreOnly||r.verifiedModes?.length===0||
+    ![11,12,23,24].every(n=>visible(r.points[n]))||Math.abs(r.s-s)>.18*s||
+    k&&(r.t<=a[k-1].t||r.t-a[k-1].t>.14)))continue
+   const sign=Math.sign(rows[j].hip-b.hip)
+   if(!sign)continue
+   const coherent=[11,12,23,24].every(n=>{
+    const y=r=>r.points[n].y
+    if((y(rows[j])-y(b))*sign<.24*s)return false
+    let steps=0
+    for(let k=1;k<a.length;k++){
+     const d=(y(a[k])-y(a[k-1]))*sign/s
+     if(d<-.04||d>.45)return false
+     if(d>.025)steps++
+    }
+    return steps>=3
+   })
+   if(!coherent)continue
+   out.push({direction:sign>0?'下移':'上移',frames:[b,rows[Math.floor((i+j)/2)],rows[j]]})
+   i=j-1
+  }
+  return out
+ }
  function forceRate(raw){
   const rows=raw.trim().split(/\r?\n/).map(line=>line.trim().split(/[,，\s]+/))
   if(rows.length<2||rows.some((r,i)=>r.length!==2||r.some(x=>!x||!Number.isFinite(+x))||i&&+r[0]<=+rows[i-1][0]))return null
   const dt=+rows.at(-1)[0]-rows[0][0],df=+rows.at(-1)[1]-rows[0][1],rate=df*1000/dt
   return [df,dt,rate].every(Number.isFinite)?{df,dt,rate}:null
  }
- return {tracker,events,training,forceRate,visible,remap,focus,verifyFrame,needsReview,runs}
+ return {tracker,events,training,forceRate,visible,remap,focus,verifyFrame,needsReview,runs,findTargets,torsoMotion}
 })()
 if(typeof module!=='undefined')module.exports=DunkMotion
 

@@ -703,6 +703,24 @@ async function analyze(box,decoder){
    await delay(8)
    if(!active())return
   }
+  // Sparse search only after the full scan. Keep candidate frames independent.
+  if(!track.tracks.some(a=>a.length>=5)){
+   track.candidates=[]
+   const steps=Math.min(6,Math.ceil(duration*2))
+   bar.max=steps;bar.value=0
+   for(let i=0;i<steps;i++){
+    const t=(i+.5)*duration/steps
+    status('全景未找到连续目标，正在分区查找可框选的人物 · '+(i+1)+' / '+steps)
+    v.currentTime=t
+    if(!await decoded(v,active))return
+    if(Math.abs(v.currentTime-t)>.035)continue
+    const found=DunkMotion.findTargets(crop=>detect(model,crop),v.videoWidth,v.videoHeight,t)
+    track.candidates.push(...found)
+    bar.value=i+1
+    await delay(10)
+    if(!active())return
+   }
+  }
   session=track
   renderTracks()
  }catch(err){
@@ -718,12 +736,12 @@ async function analyze(box,decoder){
   if(active()){task.release();finishJob()}
  }
 }
-async function inspect(row){
+async function inspect(row,candidate=false){
  seek(row.t)
  const id=epoch
  try{
   if(!await decoded(video,()=>id===epoch))return
-  paintPose(evaluate([row.points],video.videoWidth,video.videoHeight,row.t),row.s)
+  paintPose(candidate?{t:row.t,points:row.points,msg:'候选位置，身份尚未确认。'}:evaluate([row.points],video.videoWidth,video.videoHeight,row.t),row.s)
   const zoom=$('closeup'),ctx=zoom.getContext('2d')
   const W=video.videoWidth,H=video.videoHeight
   const size=Math.min(W,H,Math.ceil(row.s*H*5.6))
@@ -756,19 +774,31 @@ function renderTracks(){
  panel.replaceChildren()
  const mode=$('mode').value
  const unsure=focused||multi>0||tracks.length>1||ambiguous>0||rejected>0||session.verified||session.conflicts
+ const candidates=session.candidates||[]
+ const longestRun=a=>DunkMotion.runs(a,mode).reduce((n,g)=>Math.max(n,g.length),0)
+ const sizes=tracks.map(longestRun)
+ const best=tracks.reduce((n,a,i)=>sizes[i]>sizes[n]||sizes[i]===sizes[n]&&a.length>tracks[n].length?i:n,0)
  status((focused?'Full 局部跟踪结束 · 24':'Lite 已扫描全片 · 约 12')+' 次采样/秒 · '+total+' 个时点中 '+usable+' 个可定位躯干。'+
   (session.fullCalls?'Full 局部推理 '+session.fullCalls+' 次。':'')+
   (session.retries?'同帧复核 '+session.retries+' 次，双尺度结果一致且关键点可用 '+(session.verified||0)+' 次。':'')+
   (multi?'检测到多人（'+multi+' 帧）。':'')+(ambiguous?'已排除位置重叠或匹配不明的候选。':'')+
   (rejected?'已排除过小、遮挡或结构异常的骨架。':'')+
-  (!tracks.length?'无法判断。可在清晰帧重新框选。':unsure?'请在动作报告中核对目标身份。':'请回看骨架核对目标。'))
+  (candidates.length?'分区找到 '+candidates.length+' 个候选画面，请在动作报告中选人。':
+   !tracks.length?'无法判断。可在清晰帧重新框选。':unsure?'请在动作报告中核对目标身份。':'请回看骨架核对目标。'))
+ if(candidates.length){
+  element(panel,'p','局部画面中的候选仅供定位。点时间查看骨架，然后点「框选远景 / 多人目标」，框住一人全身并点「跟踪此人」。不同时间的候选可能是不同的人。','notice')
+  const list=element(panel,'div','','evidence')
+  for(const r of candidates)action(list,clock(r.t)+' · 距左 '+Math.round(r.x/r.aspect*100)+'%',async()=>{
+   if(await inspect(r,true))$('targetHint').textContent='请在上方原画面框选目标。候选位置只用于定位，未确认身份。'
+  })
+ }
  for(const stop of stops)element(panel,'p',clock(stop.t)+' · '+stop.reason+'，该方向已停止。未跨过中断继续关联。','notice')
  if(excluded.length){
   const first=excluded.reduce((a,b)=>a.t<b.t?a:b)
   element(panel,'p','仅保留肩髋定位的时点共 '+excluded.length+' 个，首次在 '+clock(first.t)+'（'+first.joint+'位置冲突）。这些时点不提供关节角度或动作证据，前后分段判断。','notice')
  }
  if(!tracks.length){
-  element(panel,'p','没有可分辨的连续目标。请检查肩髋是否可见，避开多人重叠，尝试框选一人全身。无法判断动作阶段。')
+  element(panel,'p','没有可分辨的连续目标。'+(ambiguous?'目标重叠或身份不明确。':rejected?'有候选，但未通过躯干可见度、大小或骨架结构检查。':focused?'':'全景未检出可用人体。')+'请在肩髋清晰、人物分开的画面框选一人全身。无法判断动作阶段。')
   return
  }
  if(focused&&usable<9){
@@ -794,11 +824,14 @@ function renderTracks(){
    mark.style.width=100*(g.at(-1).t-g[0].t)/clip.duration+'%'
   }
   element(coverage,'small','绿色为该目标关键点可用区间，灰色为其余时间。覆盖不代表动作已识别。')
+  const pairs=mode==='clean'?[13,15,25,27]:mode==='dunk'?[25,27,31]:[25,27]
+  const missing=pairs.map(i=>[names[i].slice(1),rows.filter(r=>!visible(r.points[i])||!visible(r.points[i+1])).length])
+  if(missing.some(([,n])=>n))element(coverage,'p','双侧关键点不齐的采样数（可重叠） · '+missing.map(([name,n])=>name+' '+n+' / '+rows.length).join('，')+'。请让这些位置完整入镜并避开遮挡。','muted')
   if(rows.some(r=>!r.coreOnly&&r.verifiedModes&&!r.verifiedModes.includes(mode))){
    element(coverage,'p','部分复核帧缺少当前模式所需的证据，已排除。可选好动作后重新分析。','muted')
   }
  }
- describe(tracks[0])
+ describe(tracks[best])
  const report=element(panel,'div','')
  function showTrack(rows,n){
   report.replaceChildren()
@@ -810,7 +843,15 @@ function renderTracks(){
   const valid=DunkMotion.runs(rows,mode).reduce((n,g)=>n+g.length,0)
   if(!events.length){
    element(report,'p','动作无法可靠判断。'+(mode==='dunk'?valid+' 帧可见双膝、踝和脚尖，未找到有前后参照的完整升降轨迹。':mode==='clean'?'未找到连续清晰的低位提拉、腕部移向肩高和髋部回落序列。':'没有满足可见性和连续位移条件的观察。'),'notice')
-   evidence(report,[rows[0],rows[Math.floor(rows.length/2)],rows.at(-1)])
+   const partial=DunkMotion.torsoMotion(rows)
+   if(partial.length){
+    element(report,'h3','可回看的局部运动')
+    element(report,'p','以下仅描述双肩和双髋在画面中的共同位移。镜头移动也会造成这种变化，不能确认动作阶段、离地或发力。未据此生成剪辑。','muted')
+    for(const p of partial){
+     element(report,'strong',clock(p.frames[0].t)+' – '+clock(p.frames[2].t)+' · 肩髋共同'+p.direction)
+     evidence(report,p.frames)
+    }
+   }else evidence(report,[rows[0],rows[Math.floor(rows.length/2)],rows.at(-1)])
   }
   events.forEach((phases,i)=>{
    element(report,'h3',({dunk:'疑似跳跃 ',clean:'疑似高翻序列 ',other:'运动观察 '})[mode]+(i+1))
@@ -832,8 +873,10 @@ function renderTracks(){
  select.setAttribute('aria-label','选择目标片段')
  tracks.forEach((a,i)=>{
   const r=a[Math.floor(a.length/2)]
-  select.add(new Option('#'+(i+1)+' · 距左 '+Math.round((r.points[23].x+r.points[24].x)*50)+'% · '+clock(a[0].t)+' – '+clock(a.at(-1).t),i))
+  select.add(new Option('#'+(i+1)+' · 连续可用 '+sizes[i]+' 帧 · 距左 '+Math.round((r.points[23].x+r.points[24].x)*50)+'% · '+clock(a[0].t)+' – '+clock(a.at(-1).t),i))
  })
+ select.selectedIndex=best
+ if(tracks.length>1)element(picker,'p','默认展示连续可用帧最多的片段，仍需确认人物。也可切换片段查看。','muted')
  const tools=element(picker,'div','','evidence')
  function reviewIdentity(){
   tools.replaceChildren()
