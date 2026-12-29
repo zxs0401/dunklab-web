@@ -1469,7 +1469,7 @@ function adjustNext(date,logs){
   if(last&&logs[last].discomfort===3)return {level:2,why:'最近一次记录有疼痛，尚无更新。请先评估恢复状态。'}
   if(!f)return {level:0,why:'尚无前一天的反馈，沿用各动作安排。'}
  }
- const notes=(f.note||'').replace(/没有疼痛|没有不适|不疼|无疼痛|不痛|无痛/g,'')
+ const notes=(f.note||'').replace(noPain,'').replace(/没有很累|不吃力|不觉得吃力|不算很累|不太吃力/g,'')
  if(f.discomfort>=3||Object.values(f.lifts||{}).some(x=>x.quality==='pain')||/疼|刺痛|锐痛|麻木|受伤|扭伤|腰痛|膝痛/.test(notes))
   return {level:2,why:'反馈包含疼痛或风险提示。暂停训练，先评估症状；如持续或加重请寻求专业评估。'}
  if(f.discomfort>=2||f.effort>=9||f.fatigue===2&&f.morning===2)
@@ -1821,17 +1821,122 @@ $('voiceNote').onclick=async()=>{
    const addition=(note.value&&!/\s$/.test(note.value)?'\n':'')+job.text
    const kept=addition.slice(0,note.maxLength-note.value.length).replace(/[\uD800-\uDBFF]$/,'')
    note.value+=kept
+   applyNote()
    endVoice(job,addition===kept?'已追加文字，请核对后保存。':'已达 500 字上限，超出部分未写入，请核对。')
   }
   engine.start()
  }catch{endVoice(job,fallback)}
 }
 const feedbackFields=['completion','effort','fatigue','morning','discomfort']
+const feedbackNames={completion:'完成情况',effort:'主观用力',fatigue:'训练后疲劳',morning:'晨起恢复',discomfort:'当前不适'}
+const noPain=/(?:没有|没|无|不再|不)(?:任何|出现|感觉到)?(?:疼痛|疼|痛|刺痛|受伤|扭伤|麻木)(?!感?加重|感?减轻)/g
+function noteSignals(text){
+ const hits={}
+ function add(k,value,source){
+  if(!hits[k])hits[k]={value:String(value),source}
+  else if(hits[k].value!==String(value))hits[k].value=null
+ }
+ for(let part of text.normalize('NFKC').split(/[，,。！!；;、\n]|但是|不过|然而|但/)){
+  part=part.replace(/\s/g,'').replace(/(?:昨天|昨日|前天|上次|之前|明天|下次).*?(?=今天|现在|目前|$)/g,'')
+  if(!part||/如果|假如|可能|不确定|计划要|打算|应该|希望|[?？]|不是|不知道|好像/.test(part))continue
+  const scan=(k,s,rules)=>rules.forEach(([v,re])=>{
+   const m=s.match(re)
+   if(m)add(k,v,k==='morning'?s.slice(0,24):m[0])
+  })
+  scan('completion',part,[
+   ['rest',/休息日|^(?:今天)?(?:是|在)?休息(?:了|一天)?$/],
+   ['skip',/没(?:有)?(?:去)?(?:训练|练)(?!完|够|全)|未训练|没有进行训练|跳过了?训练/],
+   ['part',/部分完成|只(?:做|练|完成)了?(?:一半|部分|几组|一部分|半程|\d+%)|没(?:有)?(?:全部|完全)?(?:做完|练完|完成)|完成了?一半|中途停止/]
+  ])
+  if(!/没(?:有)?(?:练|做|全部|完成|全|按计划)|未完成|不能完成|完成度|完成率|完成不了|完成了?\d+%|只|部分|一半|还差/.test(part))scan('completion',part,[
+   ['all',/(?:全部|全都|都|全|按计划)(?:已|已经)?(?:完成|练完|做完)|完成了?(?:全部|所有)(?:动作|训练|项目)|(?:训练|计划|任务)(?:已经|已)?完成|^(?:今天)?(?:已完成|练完了|完成了)$/]
+  ])
+  for(const m of part.matchAll(/(?:RPE|主观用力(?:程度)?|用力程度|用力评分)(?:是|为|大概|大约|约|[:=])?(10|[1-9一二三四五六七八九十])(?:分)?(?![分\d一二三四五六七八九十点到至~\-或]|[.]\d)/gi)){
+   add('effort',Number(m[1])||'零一二三四五六七八九十'.indexOf(m[1]),m[0])
+  }
+  const morning=part.match(/(?:早上|早晨|今早|晨起|起床|早起|今晨).*?(?=练完|训练后|练后|现在|目前|全部|今天训练|RPE|$)/)?.[0]
+  if(morning&&!/不差|不算差|不算好/.test(morning)){
+   scan('morning',morning,[
+    [0,/(?:状态|恢复|精神)(?:得|的)?(?:很|挺|非常|比较)?好|恢复不错|状态不错|精神饱满/],
+    [1,/(?:状态|恢复|精神)(?:得)?(?:一般|普通|还行)/],
+    [2,/(?:状态|恢复|精神)(?:得)?(?:很|较|比较)?(?:差|不好|不太好|不佳)|没(?:有)?恢复|很疲惫/]
+   ])
+  }
+  const after=morning?part.replace(morning,''):part
+  if(!/不是很累|不算累|并非|最后一组|热身|训练前|练前|组间|不太累|没那么累|不怎么累|不算很累|没(?:有)?很累|不轻松|不很累/.test(after)){
+   scan('fatigue',after,[
+    [0,/(?:全程|练完|训练后|练后|练得|感觉|今天)(?:都|很|挺|比较|非常)?轻松|^很?轻松$|不累|没有疲劳感/],
+    [1,/有点累|有些累|稍累|疲劳(?:程度|感)?一般|一般累/],
+    [2,/很累|特别累|非常累|太累|挺累|累坏了|累死了|累爆了|非常疲劳|很疲惫|疲劳感很强/]
+   ])
+  }
+  const body=after.replace(/不疼不痒|没有任何疼痛/g,'').replace(noPain,'').replace(/(?:没有|没|不|无)(?:任何)?(?:酸痛|酸胀|酸疼|酸)/g,'')
+  if(!/没(?:有)?明显|无明显|不太|不算|不怎么|没有加重/.test(body)){
+   scan('discomfort',body,[
+    [0,/没(?:有)?(?:任何)?(?:不适|不舒服)|无(?:任何)?不适/],
+    [1,/(?:轻微|有点|有些|稍微|一点点)(?:的)?(?:肌肉)?酸(?:胀|痛|疼)?|酸胀轻微/],
+    [2,/(?:明显|非常|特别|很|严重)(?:的)?(?:肌肉)?酸(?:胀|痛|疼)?|酸(?:痛|胀)(?:很)?明显/]
+   ])
+  }
+  scan('discomfort',body.replace(/酸痛|酸疼|(?:没有|无)明显疼痛/g,''),[[3,/疼痛|刺痛|锐痛|扭伤|受伤|疼|痛|不适加重/]])
+ }
+ if(['skip','rest'].includes(hits.completion?.value)&&hits.effort)hits.completion.value=hits.effort.value=null
+ return hits
+}
+let noteEnabled=true
+const lockedFeedback=new Set()
+function noteMode(enabled){
+ noteEnabled=enabled
+ $('noteToggle').setAttribute('aria-pressed',String(enabled))
+ $('noteToggle').textContent=enabled?'关闭预填':'开启预填'
+}
+function applyNote(){
+ const list=$('noteMatches')
+ list.replaceChildren()
+ const hits=noteEnabled?noteSignals($('feelNote').value):{}
+ for(const k of feedbackFields){
+  const el=$(k),hit=hits[k]
+  if(el.hasAttribute('data-auto')){
+   if(el.value===el.dataset.auto)el.value=''
+   else lockedFeedback.add(k)
+   delete el.dataset.auto
+  }
+  if(!hit)continue
+  if(hit.value==null){
+   element(list,'p',feedbackNames[k]+'有不同说法，请手动确认。','reviewMatch')
+   continue
+  }
+  if(lockedFeedback.has(k)||el.value!==''){
+   if(el.value!==hit.value)element(list,'p',feedbackNames[k]+'已保留原选择，请核对「'+hit.source+'」。','reviewMatch')
+   continue
+  }
+  el.value=hit.value
+  el.dataset.auto=el.value
+  element(list,'p',feedbackNames[k]+' · '+el.selectedOptions[0].text+'　「'+hit.source+'」')
+ }
+ if(!list.childElementCount&&$('feelNote').value.trim())list.textContent=noteEnabled?'没有新预填项，仍可直接保存文字。':'已关闭，保留手动填写的内容。'
+}
+$('feelNote').addEventListener('input',e=>{if(!e.isComposing)applyNote()})
+$('feelNote').addEventListener('compositionend',applyNote)
+for(const k of feedbackFields)$(k).addEventListener('change',()=>{
+ lockedFeedback.add(k)
+ delete $(k).dataset.auto
+ applyNote()
+})
+$('noteToggle').onclick=()=>{noteMode(!noteEnabled);applyNote()}
 function loadDiary(){
  cancelVoice();voiceHint.textContent=voiceGuide
  const f=planner.logs[planDate]
  $('diaryDate').textContent=planDate
- for(const k of feedbackFields)$(k).value=f?.[k]??''
+ lockedFeedback.clear()
+ noteMode(f?.autoNote!==false)
+ $('noteMatches').replaceChildren()
+ for(const k of feedbackFields){
+  delete $(k).dataset.auto
+  $(k).value=f?.[k]??''
+  if(f?.manualFields?.includes(k))lockedFeedback.add(k)
+  else if(f?.noteFields?.includes(k)&&$(k).value!=='')$(k).dataset.auto=$(k).value
+ }
  $('feelNote').value=f?.note||''
  $('saveFeeling').textContent=f?'更新下次训练':'保存并更新下次训练'
  $('autoLevel').value=planner.autoLevel||'auto'
@@ -1867,8 +1972,10 @@ cycle.forEach(([name],i)=>$('cycleStart').add(new Option('第 '+(i+1)+' 天 · '
 $('effort').add(new Option('请选择',''))
 for(let i=0;i<=10;i++)$('effort').add(new Option(i===0?'0 · 未练':i===10?'10 · 极限':String(i),i))
 $('completion').onchange=()=>{
- if(['skip','rest'].includes($('completion').value))$('effort').value=0
- else if($('effort').value==='0')$('effort').value=''
+ if(lockedFeedback.has('effort')||$('effort').hasAttribute('data-auto'))return
+ if(['skip','rest'].includes($('completion').value)){
+  if(!$('effort').value)$('effort').value=0
+ }else if($('effort').value==='0')$('effort').value=''
 }
 $('cycleForm').onsubmit=e=>{
  e.preventDefault()
@@ -1896,6 +2003,8 @@ $('feelForm').onsubmit=e=>{
  if(!f.note&&!Object.keys(f.lifts).length&&feedbackFields.every(k=>f[k]==null))return toast('请至少填一项，或写一句感受。')
  if(f.effort===0&&Object.keys(f.lifts).length)return toast('已记录动作，请清空用力评分或选择 1–10。')
  if(Object.values(f.lifts).some(x=>x.quality==='pain'))f.discomfort=3
+ f.autoNote=noteEnabled;f.manualFields=[...lockedFeedback]
+ f.noteFields=feedbackFields.filter(k=>$(k).dataset.auto===String(f[k]))
  const logs={...planner.logs,[planDate]:f}
  const next=dayPlan(dayPlus(planDate,1),{...planner,logs})
  f.advice=next.title+' · '+next.why

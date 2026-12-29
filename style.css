@@ -320,3 +320,9 @@ summary{cursor:pointer}
 #voiceNote svg{color:#d84916}
 #voiceCancel{min-height:44px}
 #voiceHint{font-size:13px;line-height:1.6;overflow-wrap:anywhere;margin:8px 0}
+
+#noteAssist{background:#f4f7f6;border-radius:12px;padding:10px 14px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+#noteAssist small{display:block;color:#56625e;font-size:13px;margin:6px 0}
+#noteMatches p{margin:4px 0;color:#226648}
+#noteMatches .reviewMatch{color:#95461a}
+#feelForm select[data-auto]{border-color:#389569;background:#f5fcf7}
