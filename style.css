@@ -314,3 +314,9 @@ summary{cursor:pointer}
 .dailyMove p,.dayFeedback{margin:6px 0 0;line-height:1.65;font-size:14px}
 .dayFeedback{padding:8px 4px 0}
 @media(max-width:400px){#dailyList summary b{font-size:14px}.dailyMove{padding:10px}.dailyMove small,.dailyMove p{grid-column:1/-1}.dailyMove .link{grid-row:1;min-height:28px}.dailyMove strong{align-self:center}}
+
+#dictation .row{flex-wrap:wrap;gap:14px}
+#voiceNote{font-size:15px;min-height:44px}
+#voiceNote svg{color:#d84916}
+#voiceCancel{min-height:44px}
+#voiceHint{font-size:13px;line-height:1.6;overflow-wrap:anywhere;margin:8px 0}

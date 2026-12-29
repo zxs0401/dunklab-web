@@ -30,6 +30,7 @@ function write(k,v){
 }
 let page='home',currentProfile=null
 function show(p){
+ if(p!=='plan')cancelVoice()
  if(p!=='review'&&plateJob)resetPlate()
  stop();if(p!=='review'){editTask?.abort();$('output').pause()}page=p
  for(const id of ['home','review','stats','plan'])$(id).hidden=id!==p
@@ -190,9 +191,7 @@ function renderDaily(){
     },'link')
    }
    if(log){
-    const status={all:'完成',part:'部分完成',skip:'未训练',rest:'休息'}[log.completion]
-    element(day,'p','反馈 · '+(status||'已记录')+(log.effort?' · RPE '+log.effort:'')+
-     (log.fatigue!=null?' · 疲劳 '+['轻松','一般','很累'][log.fatigue]:'')+(log.note?' · '+log.note:''),'dayFeedback')
+    element(day,'p',['反馈',feedbackText(log),log.note].filter(Boolean).join(' · '),'dayFeedback')
    }
   }
   if(offset<dates.length){
@@ -1452,12 +1451,23 @@ function cycleIndex(date,state=planner){
  const days=Math.round((Date.parse(date)-Date.parse(state.anchor))/86400000)
  return (days%8+8)%8
 }
+function completeFeedback(f){
+ return !!f.completion&&['effort','fatigue','morning','discomfort'].every(k=>Number.isFinite(f[k]))
+}
+function feedbackText(f){
+ const parts=[({all:'完成',part:'部分完成',skip:'未训练',rest:'休息'})[f.completion]]
+ if(f.effort!=null)parts.push('RPE '+f.effort)
+ if(f.fatigue!=null)parts.push('疲劳 '+['轻松','一般','很累'][f.fatigue])
+ if(f.morning!=null)parts.push('晨起 '+['好','一般','差'][f.morning])
+ if(f.discomfort!=null)parts.push(['无不适','轻微酸胀','明显酸胀','疼痛或加重'][f.discomfort])
+ return parts.filter(Boolean).join(' · ')
+}
 function adjustNext(date,logs){
  const prev=dayPlus(date,-1),f=logs[prev]
- if(!f){
-  const last=Object.keys(logs).filter(d=>d<date).sort().at(-1)
+ if(f?.discomfort==null){
+  const last=Object.keys(logs).filter(d=>d<date&&logs[d].discomfort!=null).sort().at(-1)
   if(last&&logs[last].discomfort===3)return {level:2,why:'最近一次记录有疼痛，尚无更新。请先评估恢复状态。'}
-  return {level:0,why:'尚无前一天的反馈，沿用各动作安排。'}
+  if(!f)return {level:0,why:'尚无前一天的反馈，沿用各动作安排。'}
  }
  const notes=(f.note||'').replace(/没有疼痛|没有不适|不疼|无疼痛|不痛|无痛/g,'')
  if(f.discomfort>=3||Object.values(f.lifts||{}).some(x=>x.quality==='pain')||/疼|刺痛|锐痛|麻木|受伤|扭伤|腰痛|膝痛/.test(notes))
@@ -1475,7 +1485,7 @@ function adjustNext(date,logs){
  const near=[]
  for(const [d,p] of Object.entries(logs)){
   const next=dayPlus(d,1)
-  if(next>prev||!logs[next]||p.kind!==f.kind||p.completion!==f.completion||!f.effort)continue
+  if(next>prev||logs[next]?.morning==null||!completeFeedback(f)||!completeFeedback(p)||p.kind!==f.kind||p.completion!==f.completion||!f.effort)continue
   const dist=Math.abs(f.effort-p.effort)/2+Math.abs(f.fatigue-p.fatigue)+Math.abs(f.discomfort-p.discomfort)+Math.abs(f.morning-p.morning)
   if(dist<=2)near.push({dist,bad:logs[next].morning===2})
  }
@@ -1513,7 +1523,7 @@ function liftHistory(spec,date,state){
     mornings.some(f=>f&&(f.morning===2||f.discomfort>0))
    const missed=x.sets<x.targetSets||x.reps<x.targetReps
    const complete=mornings.every(f=>f&&f.morning===0&&f.discomfort===0)
-   const easy=!pain&&!tired&&!missed&&complete&&log.completion==='all'&&log.effort<=7&&
+   const easy=!pain&&!tired&&!missed&&complete&&completeFeedback(log)&&log.completion==='all'&&log.effort>0&&log.effort<=7&&
     (x.targetKg==null||x.targetKg===x.kg)&&
     x.quality==='good'&&(spec.court||spec.timed||x.rir>=3)&&response.level===0
    return {d,x,pain,tired,missed,easy,complete}
@@ -1636,7 +1646,7 @@ function renderPlan(){
  for(const [d,f] of entries){
   const item=element($('planHistory'),'details','')
   element(item,'summary',d+' · '+f.title)
-  element(item,'p',({all:'完成',part:'部分完成',skip:'未训练',rest:'休息'})[f.completion]+' · RPE '+(f.effort||'—')+' · 疲劳 '+['轻松','一般','很累'][f.fatigue]+' · 晨起 '+['好','一般','差'][f.morning]+' · '+['无不适','轻微酸胀','明显酸胀','疼痛或加重'][f.discomfort])
+  if(feedbackText(f))element(item,'p',feedbackText(f))
   if(f.note)element(item,'p',f.note)
   for(const x of Object.values(f.lifts||{}))element(item,'p',x.name+' · '+x.summary)
   element(item,'p','次日建议 · '+f.advice,'muted')
@@ -1667,8 +1677,8 @@ function buildLiftForm(){
   const kg=s.key?number(loads[s.key][1]+' kg','kg',s.kg,loads[s.key][2]===0?0:.1,500):null
   const sets=number('完成组数','sets',s.sets,1,50)
   const reps=number(s.timed?'每组秒数':s.suffix.includes('侧')?'每侧次数':'每组次数','reps',s.reps,1,600)
-  const rir=s.court||s.timed?null:number('剩余次数','rir','0–10',0,10)
-  const quality=element(element(item,'label','动作感受'),'select','')
+  const rir=s.court||s.timed?null:number('剩余次数（选填）','rir','0–10',0,10)
+  const quality=element(element(item,'label','动作感受（选填）'),'select','')
   for(const [k,v] of Object.entries({none:'未记录',good:'稳定、速度正常',slow:'明显变慢或变形',pain:'疼痛，停止'}))quality.add(new Option(v,k))
   quality.value=saved?.quality||'none'
   const fill=action(item,'按目标填组次和重量',()=>{
@@ -1690,15 +1700,15 @@ function getLiftLog(completion){
  for(const {item,s,kg,sets,reps,rir,quality} of liftFields){
   const fields=[kg,sets,reps,rir].filter(Boolean)
   if(quality.value==='none'&&fields.every(el=>el.value===''))continue
-  if(['rest','skip'].includes(completion)||quality.value==='none'||fields.some(el=>el.value==='')){
+  if(['rest','skip'].includes(completion)||fields.some(el=>el!==rir&&el.value==='')){
    item.open=true;item.scrollIntoView({block:'center'})
-   toast('请补全「'+s.name+'」的实绩与感受，或清除此项。未练或休息不填实绩。')
+   toast('请补全「'+s.name+'」的组数、次数或秒数及适用的重量，或清除此项。未练或休息不填实绩。')
    return null
   }
-  const x={name:s.name,kg:kg?+kg.value:0,sets:+sets.value,reps:+reps.value,rir:rir?+rir.value:null,
+  const x={name:s.name,kg:kg?+kg.value:0,sets:+sets.value,reps:+reps.value,rir:rir?.value?+rir.value:null,
    quality:quality.value,targetSets:s.sets,targetReps:s.reps,targetKg:s.kg}
   x.summary=(kg?loads[s.key][1]+' '+x.kg+' kg · ':'')+x.sets+' × '+x.reps+(s.timed?' 秒':' 次')+
-   (rir?' · 余力 '+x.rir:'')+' · '+quality.selectedOptions[0].text
+   (x.rir!=null?' · 余力 '+x.rir:'')+(x.quality==='none'?'':' · '+quality.selectedOptions[0].text)
   result[s.id]=x
  }
  return result
@@ -1732,8 +1742,93 @@ function renderNextLifts(){
  }
  if(!panel.querySelector('div'))panel.replaceChildren()
 }
+const voiceHint=$('voiceHint'),voiceGuide=voiceHint.textContent
+let voice=null
+function endVoice(job,message){
+ if(voice!==job)return
+ voice=null
+ clearTimeout(job.timer)
+ $('voiceNote').disabled=false
+ $('voiceNote').querySelector('span').textContent='语音转文字'
+ $('voiceCancel').hidden=true
+ $('saveFeeling').disabled=false
+ voiceHint.textContent=message
+}
+function cancelVoice(){
+ if(!voice)return
+ const job=voice
+ endVoice(job,'已取消，本次语音未写入。')
+ try{job.engine?.abort()}catch{}
+}
+$('voiceCancel').onclick=cancelVoice
+window.addEventListener('pagehide',cancelVoice)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelVoice()})
+$('voiceNote').onclick=async()=>{
+ const note=$('feelNote')
+ if(voice){
+  const job=voice
+  $('voiceNote').disabled=true
+  voiceHint.textContent='正在整理文字…'
+  try{job.engine.stop()}catch{cancelVoice()}
+  return
+ }
+ if(note.value.length>=note.maxLength)return voiceHint.textContent='已达 500 字上限，请先删减文字。'
+ const Engine=window.SpeechRecognition||window.webkitSpeechRecognition
+ const fallback='此浏览器暂不能本机识别普通话。请点输入框，再点键盘上的麦克风听写，或直接打字。键盘听写遵循系统隐私设置。'
+ if(!Engine||!('processLocally' in Engine.prototype)){
+  voiceHint.textContent=fallback
+  note.focus()
+  return
+ }
+ const job={text:''}
+ voice=job
+ $('voiceCancel').hidden=false
+ $('saveFeeling').disabled=true
+ $('voiceNote').disabled=true
+ voiceHint.textContent='正在检查本机普通话识别…'
+ job.timer=setTimeout(()=>{if(voice===job){cancelVoice();voiceHint.textContent='识别超时，请重试或使用键盘听写。'}},60000)
+ try{
+  if(Engine.available){
+   const state=await Engine.available({langs:['zh-CN'],processLocally:true,quality:'dictation'})
+   if(voice!==job)return
+   if(state!=='available')return endVoice(job,fallback)
+  }
+  const engine=job.engine=new Engine()
+  engine.lang='zh-CN'
+  engine.processLocally=true
+  if(engine.processLocally!==true)return endVoice(job,fallback)
+  engine.continuous=false
+  engine.interimResults=true
+  engine.onstart=()=>{
+   if(voice!==job)return
+   $('voiceNote').disabled=false
+   $('voiceNote').querySelector('span').textContent='结束说话'
+   voiceHint.textContent='正在听，请说出今天的训练感受…'
+  }
+  engine.onresult=e=>{
+   if(voice!==job)return
+   const results=Array.from(e.results)
+   job.text=results.filter(r=>r.isFinal).map(r=>r[0].transcript).join('').trim()
+   voiceHint.textContent='识别中 · '+results.map(r=>r[0].transcript).join('')
+  }
+  engine.onerror=e=>{
+   const msg={'not-allowed':'没有麦克风权限，请允许后重试或改用键盘。','audio-capture':'无法使用麦克风，请检查是否被占用。','no-speech':'没有听清，请再试一次。'}
+   endVoice(job,msg[e.error]||fallback)
+  }
+  engine.onend=()=>{
+   if(voice!==job)return
+   if(!job.text)return endVoice(job,'没有识别到文字，请重试或使用键盘听写。')
+   const addition=(note.value&&!/\s$/.test(note.value)?'\n':'')+job.text
+   const kept=addition.slice(0,note.maxLength-note.value.length).replace(/[\uD800-\uDBFF]$/,'')
+   note.value+=kept
+   endVoice(job,addition===kept?'已追加文字，请核对后保存。':'已达 500 字上限，超出部分未写入，请核对。')
+  }
+  engine.start()
+ }catch{endVoice(job,fallback)}
+}
 const feedbackFields=['completion','effort','fatigue','morning','discomfort']
 function loadDiary(){
+ cancelVoice();voiceHint.textContent=voiceGuide
  const f=planner.logs[planDate]
  $('diaryDate').textContent=planDate
  for(const k of feedbackFields)$(k).value=f?.[k]??''
@@ -1791,18 +1886,21 @@ $('cycleForm').onsubmit=e=>{
 }
 $('feelForm').onsubmit=e=>{
  e.preventDefault()
+ if(voice)return toast('请先结束语音或取消。')
  if(today()!==planDate){refreshDay();return toast('日期已切换，请重新确认今天的反馈')}
  const p=dayPlan(planDate),f={kind:p.title,title:p.title,note:$('feelNote').value.trim()}
- for(const k of feedbackFields)f[k]=k==='completion'?$(k).value:+$(k).value
- if(['skip','rest'].includes(f.completion)!==(f.effort===0))return toast('休息或未练请选 0，已训练请选择 1–10')
+ for(const k of feedbackFields)f[k]=$(k).value===''?null:k==='completion'?$(k).value:+$(k).value
+ if(f.completion&&f.effort!=null&&['skip','rest'].includes(f.completion)!==(f.effort===0))return toast('休息或未练请选 0，已训练请选择 1–10')
  f.lifts=getLiftLog(f.completion)
  if(!f.lifts)return
+ if(!f.note&&!Object.keys(f.lifts).length&&feedbackFields.every(k=>f[k]==null))return toast('请至少填一项，或写一句感受。')
+ if(f.effort===0&&Object.keys(f.lifts).length)return toast('已记录动作，请清空用力评分或选择 1–10。')
  if(Object.values(f.lifts).some(x=>x.quality==='pain'))f.discomfort=3
  const logs={...planner.logs,[planDate]:f}
  const next=dayPlan(dayPlus(planDate,1),{...planner,logs})
  f.advice=next.title+' · '+next.why
  if(!savePlan({...planner,logs}))return
- $('discomfort').value=f.discomfort
+ $('discomfort').value=f.discomfort??''
  $('saveFeeling').textContent='更新下次训练'
  buildLiftForm()
  renderPlan();$('nextPlan').scrollIntoView({block:'center'});toast('明日安排已更新')
@@ -1958,6 +2056,7 @@ function authMode(reg){
  $('cloudMessage').textContent=''
 }
 $('account').onclick=()=>{
+ cancelVoice()
  $('authForm').hidden=!!currentProfile
  $('sessionPanel').hidden=!currentProfile
  if(!currentProfile)authMode(false)
