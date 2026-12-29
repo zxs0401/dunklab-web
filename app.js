@@ -142,15 +142,75 @@ function graph(data,large){
  }
  return out
 }
+function saveCheck(date,name,snapshot){
+ const checks={...planner.checks},details={...planner.details}
+ const items={...details[date]}
+ const names=new Set(checks[date]||[])
+ if(snapshot){names.add(name);items[name]=snapshot}
+ else{names.delete(name);delete items[name]}
+ if(names.size){checks[date]=[...names];details[date]=items}
+ else{delete checks[date];delete details[date]}
+ return savePlan({...planner,checks,details})
+}
+function renderDaily(){
+ const list=$('dailyList'),{checks,logs,details}=planner
+ const days=Object.keys(checks).filter(d=>checks[d]?.length)
+ const dates=[...new Set([...days,...Object.keys(logs)])].sort().reverse()
+ const open=new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.date))
+ list.replaceChildren()
+ const count=days.reduce((n,d)=>n+new Set(checks[d]).size,0)
+ $('dailyCount').textContent=dates.length?
+  '累计打卡 '+days.length+' 天 · '+count+' 项　｜　训练反馈 '+Object.keys(logs).length+' 天':
+  '在训练计划中勾选动作，这里就会按日期记录。无需再手动填写。'
+ let offset=0
+ function more(){
+  const end=Math.min(offset+7,dates.length)
+  for(;offset<end;offset++){
+   const d=dates[offset],names=[...new Set(checks[d]||[])],log=logs[d]
+   const lifts=Object.values(log?.lifts||{})
+   const titles=[...new Set([...names.map(n=>details?.[d]?.[n]?.title),log?.title].filter(Boolean))]
+   const day=element(list,'details','')
+   day.dataset.date=d
+   day.open=open.has(d)||offset===0
+   const head=element(day,'summary','')
+   element(head,'b',(d===today()?'今天 · ':'')+d)
+   element(head,'span',names.length?'已打卡 '+names.length+' 项':'仅反馈')
+   element(head,'small',titles.join(' / ')||'训练计划')
+   for(const name of new Set([...names,...lifts.map(x=>x.name)])){
+    const row=element(day,'div','','dailyMove')
+    const checked=names.includes(name),item=details?.[d]?.[name]
+    element(row,'strong',(checked?'✓ ':'')+name)
+    if(checked&&item?.target)element(row,'small','计划 · '+item.target)
+    for(const x of lifts.filter(x=>x.name===name))element(row,'p','实绩 · '+x.summary)
+    if(checked&&d===today())action(row,'撤销打卡',()=>{
+     if(today()!==d)return renderDaily()
+     if(confirm('撤销「'+name+'」的打卡？已填实绩与反馈会保留。')&&saveCheck(d,name,null)){
+      renderPlan();renderDaily()
+     }
+    },'link')
+   }
+   if(log){
+    const status={all:'完成',part:'部分完成',skip:'未训练',rest:'休息'}[log.completion]
+    element(day,'p','反馈 · '+(status||'已记录')+(log.effort?' · RPE '+log.effort:'')+
+     (log.fatigue!=null?' · 疲劳 '+['轻松','一般','很累'][log.fatigue]:'')+(log.note?' · '+log.note:''),'dayFeedback')
+   }
+  }
+  if(offset<dates.length){
+   const b=action(list,'查看更早记录',()=>{b.remove();more()},'link')
+  }
+ }
+ more()
+}
 function renderData(){
  const large=page==='stats'
  if(page==='review')return
+ if(large)renderDaily()
  const demo=!large&&!rows.length
  const c=$(large?'full':'mini')
  c.innerHTML=`<div class="head"><h2>${icon('graph')}训练趋势 ${demo?'<b class="tag pale">示例数据</b>':''}</h2>${large?'':'<button class="link" data-page="stats">查看全部 '+icon('arrow')+'</button>'}</div>`+graph(demo?samples:rows,large)
  const actions=large?'<div class="row"><button id="import" class="line">导入 CSV</button><button id="export" class="line">'+(rows.length?'导出 CSV':'下载模板')+'</button></div>':'<button class="link" data-page="stats">全部记录 '+icon('arrow')+'</button>'
  const display=rows.map((r,i)=>({...r,i})).reverse().slice(0,large?rows.length:3)
- $(large?'records':'recent').innerHTML=`<div class="head"><h2>${icon('list')}${large?'训练记录':'最近训练'}</h2>${actions}</div>`+(display.length?`<div class="table"><table><thead><tr><th>训练日期</th><th>助跑摸高</th><th>原地纵跳</th><th>成功 / 尝试</th><th>操作</th></tr></thead><tbody>${display.map(r=>`<tr><td>${r.date}</td><td>${r.reach??'—'}</td><td>${r.jump??'—'}</td><td>${r.tries==null?'—':r.made+' / '+r.tries}</td><td><button data-edit="${r.i}">编辑</button><button data-delete="${r.i}">删除</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">暂无个人记录，点击「记录训练」开始追踪。</div>')
+ $(large?'records':'recent').innerHTML=`<div class="head"><h2>${icon('list')}${large?'专项成绩':'最近训练'}</h2>${actions}</div>`+(display.length?`<div class="table"><table><thead><tr><th>训练日期</th><th>助跑摸高</th><th>原地纵跳</th><th>成功 / 尝试</th><th>操作</th></tr></thead><tbody>${display.map(r=>`<tr><td>${r.date}</td><td>${r.reach??'—'}</td><td>${r.jump??'—'}</td><td>${r.tries==null?'—':r.made+' / '+r.tries}</td><td><button data-edit="${r.i}">编辑</button><button data-delete="${r.i}">删除</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">暂无专项成绩，点击「记录训练」填写摸高、纵跳或扣篮成绩。</div>')
 }
 window.addEventListener('resize',renderData)
 
@@ -1548,8 +1608,8 @@ function renderPlan(){
   input.type='checkbox';input.checked=done.includes(name);input.disabled=!!viewDay||!!s?.paused
   input.onchange=()=>{
    if(today()!==date){refreshDay();return}
-   const list=input.checked?[...done,name]:done.filter(x=>x!==name)
-   if(savePlan({...planner,checks:{...planner.checks,[date]:list}}))renderPlan()
+   const item=input.checked?{title:p.title,target:[load,dose].filter(Boolean).join(' · ')}:null
+   if(saveCheck(date,name,item))renderPlan()
    else input.checked=!input.checked
   }
   const lift=element(label,'span','','lift')
@@ -1689,7 +1749,7 @@ function loadDiary(){
 }
 function refreshDay(){
  if(today()===planDate)return
- planDate=today();viewDay=0;loadDiary()
+ planDate=today();viewDay=0;loadDiary();if(page==='stats')renderDaily()
 }
 for(const [key,[name,unit,trial]] of Object.entries(loads)){
  const label=element($('loadInputs'),'label',name+' · '+unit+' kg')
@@ -1722,12 +1782,10 @@ $('cycleForm').onsubmit=e=>{
  if($('quickLoads').value.trim())return toast('请先点击「填入三个主项」并核对')
  for(const k of Object.keys(loads))if($(k).value!=='')weights[k]=+$(k).value
  const anchor=dayPlus(planDate,-Number($('cycleStart').value))
- const checks={...planner.checks}
- if(cycleIndex(planDate)!==+$('cycleStart').value||planner.level!==$('cycleLevel').value)delete checks[planDate]
  const resets={...planner.resets},steps={}
  for(const k of Object.keys(defaultSteps))steps[k]=+$(k).value
  for(const k of Object.keys(loads))if(weights[k]!==planner.weights[k])resets[k]=planDate
- if(!savePlan({...planner,anchor,weights,checks,steps,resets,autoLevel:$('autoLevel').value,level:$('cycleLevel').value}))return
+ if(!savePlan({...planner,anchor,weights,steps,resets,autoLevel:$('autoLevel').value,level:$('cycleLevel').value}))return
  buildLiftForm()
  renderPlan();$('planSetup').open=false;$('dayCard').scrollIntoView({block:'start'});toast('已更新循环设置')
 }
@@ -1765,7 +1823,7 @@ function switchProfile(profile,data){
  clips[0].marks=profile?[]:read('dunk.demo',[])
  $('importState').textContent=''
  selectClip(clips[0])
- for(const id of ['full','records','mini','recent'])$(id).replaceChildren()
+ for(const id of ['full','records','mini','recent','dailyList','dailyCount'])$(id).replaceChildren()
  loadDiary();show('home')
 }
 function localTraining(){
@@ -1801,7 +1859,7 @@ function trainingData(data){
  const p=data.planner
  if(!/^\d{4}-\d\d-\d\d$/.test(p.anchor)||!p.weights||!p.logs||!p.checks)throw Error('训练计划格式错误')
  const planner={}
- for(const k of ['anchor','level','weights','logs','checks','steps','resets','autoLevel'])planner[k]=p[k]
+ for(const k of ['anchor','level','weights','logs','checks','details','steps','resets','autoLevel'])planner[k]=p[k]
  return {rows:data.rows.map(r=>validate(fields.map(k=>String(r[k]??'')))),planner}
 }
 async function seal(p,data){
