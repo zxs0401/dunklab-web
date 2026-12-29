@@ -17,14 +17,18 @@ function toast(s){
 function info(title,msg){
  $('infoTitle').textContent=title;$('infoBody').textContent=msg;$('info').showModal()
 }
-$('privacy').onclick=()=>info('仅本地存储','视频通过本机临时链接播放，刷新后需重新选择。标注、帧率和训练记录存于当前浏览器，清除站点数据会删除它们。姿态识别和剪辑在本机运行。分析、剪辑草稿和测力输入仅在页面内使用，不上传视频或训练数据。刷新前请保存成片。请定期导出训练记录。')
+$('privacy').onclick=()=>info('隐私与存储','游客训练仅存本机。账号训练加密同步至 Supabase，刷新后需重新登录。视频、标注、分析和剪辑不上传。游客标注保存在浏览器，登录期间的新标注仅在本页有效。请在切换账号或刷新前保存成片。')
 document.querySelectorAll('.close').forEach(el=>el.onclick=()=>el.closest('dialog').close())
 function read(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}
 function write(k,v){
+ if(currentProfile){
+  if(k==='dunk.rows'||k===planKey)queueTraining(currentProfile)
+  return true
+ }
  try{localStorage.setItem(k,JSON.stringify(v));return true}
  catch{alert('本地存储不可用或空间不足，保存失败。');return false}
 }
-let page='home'
+let page='home',currentProfile=null
 function show(p){
  if(p!=='review'&&plateJob)resetPlate()
  stop();if(p!=='review'){editTask?.abort();$('output').pause()}page=p
@@ -85,14 +89,16 @@ $('training').onsubmit=e=>{
   const r=validate(fields.map(k=>$(k).value)), next=rows.slice()
   next[editing<0?next.length:editing]=r
   metric=r.reach!==null?'reach':r.jump!==null?'jump':'rate'
-  if(saveRows(next)){$('entry').close();toast('训练已保存到本机')}
+  if(saveRows(next)){$('entry').close();toast(currentProfile?'训练待同步':'训练已保存到本机')}
  }catch(err){alert(err.message)}
 }
 $('csv').onchange=async e=>{
+ const owner=currentProfile
  const f=e.target.files[0];e.target.value='';if(!f)return
  try{
   if(f.size>1000000)throw Error('请导入 1 MB 以内的 CSV')
   const lines=(await f.text()).trim().split(/\r?\n/)
+  if(owner!==currentProfile)return
   if(lines.shift()!==header||!lines.length)throw Error('请按模板填写，表头为 '+header)
   const added=lines.map((s,i)=>{try{return validate(s.split(','))}catch(err){throw Error('第 '+(i+2)+' 行：'+err.message)}})
   if(confirm('追加 '+added.length+' 条训练？同日期的多次训练将分别保留。')&&saveRows(rows.concat(added)))toast('导入成功')
@@ -313,7 +319,7 @@ function importVideo(e){
     if(!active())return
     const duration=v.duration
     if(v.readyState<2||!v.videoWidth||!v.videoHeight||!Number.isFinite(duration)||duration<=0)return
-    const c={url,key,name:f.name,duration,marks:read(key,[])}
+    const c={url,key,name:f.name,duration,marks:currentProfile?[]:read(key,[])}
     finish(true)
     if(old){URL.revokeObjectURL(old.url);clips[clips.indexOf(old)]=c}else clips.push(c)
     try{selectClip(c,v)}catch{v.remove();importMessage('已解码首帧，但复盘初始化失败。请刷新后重试。')}
@@ -356,7 +362,7 @@ function importVideo(e){
 video.onerror=()=>{if(!pendingImport&&!demo()&&video.getAttribute('src'))importMessage('当前视频解码失败。请用系统浏览器打开，或选择 H.264 编码的 MP4 副本。')}
 $('removeClip').onclick=()=>{
  if(demo()||!confirm('从列表移除此视频并清除本机标注与帧率设置？原文件不受影响。'))return
- try{localStorage.removeItem(clip.key);localStorage.removeItem(clip.key+'.fps')}catch{return toast('无法清除本地记录')}
+ try{if(!currentProfile){localStorage.removeItem(clip.key);localStorage.removeItem(clip.key+'.fps')}}catch{return toast('无法清除本地记录')}
  URL.revokeObjectURL(clip.url);clips.splice(clips.indexOf(clip),1);selectClip(clips.at(-1))
 }
 const phases=['助跑','下沉','起跳','腾空最高点','出手','触框','落地','其他']
@@ -1376,9 +1382,10 @@ function taskInfo([name,dose,key,pause,tip],weights){
  return [name,dose,load,pause,tip]
 }
 let planDate=today(),viewDay=0
+function blankPlanner(){return {anchor:today(),level:'normal',weights:{},logs:{},checks:{}}}
 let planner=read(planKey,null)
 if(!planner?.anchor||!planner.logs||!planner.checks){
- planner={anchor:planDate,level:'normal',weights:{},logs:{},checks:{}}
+ planner=blankPlanner()
  try{localStorage.setItem(planKey,JSON.stringify(planner))}catch{toast('本机存储不可用，计划暂时仅可预览')}
 }
 function cycleIndex(date,state=planner){
@@ -1722,7 +1729,7 @@ $('cycleForm').onsubmit=e=>{
  for(const k of Object.keys(loads))if(weights[k]!==planner.weights[k])resets[k]=planDate
  if(!savePlan({...planner,anchor,weights,checks,steps,resets,autoLevel:$('autoLevel').value,level:$('cycleLevel').value}))return
  buildLiftForm()
- renderPlan();$('planSetup').open=false;$('dayCard').scrollIntoView({block:'start'});toast('已更新本机循环设置')
+ renderPlan();$('planSetup').open=false;$('dayCard').scrollIntoView({block:'start'});toast('已更新循环设置')
 }
 $('feelForm').onsubmit=e=>{
  e.preventDefault()
@@ -1740,11 +1747,29 @@ $('feelForm').onsubmit=e=>{
  $('discomfort').value=f.discomfort
  $('saveFeeling').textContent='更新下次训练'
  buildLiftForm()
- renderPlan();$('nextPlan').scrollIntoView({block:'center'});toast('已保存到本机，明日安排已更新')
+ renderPlan();$('nextPlan').scrollIntoView({block:'center'});toast('明日安排已更新')
 }
 $('planToday').onclick=()=>{viewDay=0;renderPlan()}
 $('planCheck').onclick=()=>{
  if(viewDay){viewDay=0;renderPlan()}else $('planDiary').scrollIntoView({block:'start'})
+}
+function switchProfile(profile,data){
+ currentProfile=profile
+ rows=data.rows;planner=data.planner
+ editing=-1;metric='reach';planDate=today();viewDay=0
+ $('training').reset();$('cycleForm').reset();$('feelForm').reset()
+ $('csv').value='';$('file').value=''
+ document.querySelectorAll('.anyVideo').forEach(el=>el.value='')
+ $('planSetup').open=false
+ for(const old of clips.splice(1))URL.revokeObjectURL(old.url)
+ clips[0].marks=profile?[]:read('dunk.demo',[])
+ $('importState').textContent=''
+ selectClip(clips[0])
+ for(const id of ['full','records','mini','recent'])$(id).replaceChildren()
+ loadDiary();show('home')
+}
+function localTraining(){
+ return {rows:read('dunk.rows',[]),planner:read(planKey,blankPlanner())}
 }
 loadDiary()
 window.addEventListener('focus',refreshDay)
@@ -1756,3 +1781,186 @@ if(typeof initEditor==='function' && typeof DunkMotion!=='undefined'){
 }
 
 
+const cloudConfig={url:'https://vrtoqmuysfqgqtowwhie.supabase.co',key:'sb_publishable_6alZlefm8ShF6Sdn5vb0QA_0yivi6-c'}
+const utf8=new TextEncoder()
+function base64(bytes){
+ let s=''
+ for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192))
+ return btoa(s)
+}
+async function credentials(phone,password){
+ const c=crypto.subtle
+ const source=await c.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveBits'])
+ const salt=utf8.encode('DunkLab/1/+86'+phone)
+ const bits=new Uint8Array(await c.deriveBits({name:'PBKDF2',hash:'SHA-256',iterations:600000,salt},source,512))
+ const key=await c.importKey('raw',bits.slice(32),'AES-GCM',false,['encrypt','decrypt'])
+ const alias=Array.from(new Uint8Array(await c.digest('SHA-256',salt)),x=>x.toString(16).padStart(2,'0')).join('').slice(0,48)
+ return {key,auth:{email:'dl'+alias+'@accounts.dunklab.invalid',password:base64(bits.slice(0,32))}}
+}
+function trainingData(data){
+ const p=data.planner
+ if(!/^\d{4}-\d\d-\d\d$/.test(p.anchor)||!p.weights||!p.logs||!p.checks)throw Error('训练计划格式错误')
+ const planner={}
+ for(const k of ['anchor','level','weights','logs','checks','steps','resets','autoLevel'])planner[k]=p[k]
+ return {rows:data.rows.map(r=>validate(fields.map(k=>String(r[k]??'')))),planner}
+}
+async function seal(p,data){
+ const iv=crypto.getRandomValues(new Uint8Array(12))
+ const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv},p.key,utf8.encode(JSON.stringify(trainingData(data))))
+ const bytes=new Uint8Array(12+encrypted.byteLength)
+ bytes.set(iv);bytes.set(new Uint8Array(encrypted),12)
+ return base64(bytes)
+}
+async function unseal(p,payload){
+ const bytes=Uint8Array.from(atob(payload),c=>c.charCodeAt(0))
+ const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},p.key,bytes.slice(12))
+ return trainingData(JSON.parse(new TextDecoder().decode(raw)))
+}
+async function requestCloud(path,method,body,token){
+ if(!cloudConfig.url||!cloudConfig.key)throw Error('云同步尚未接通，请继续使用游客模式。')
+ const headers={apikey:cloudConfig.key,'Content-Type':'application/json'}
+ if(token){headers.Authorization='Bearer '+token;headers.Prefer='return=representation'}
+ const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),20000)
+ try{
+  const res=await fetch(cloudConfig.url+path,{method,headers,body:JSON.stringify(body),signal:ctrl.signal,credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store'})
+  if(res.status===409)throw Error('云端版本已变化，请先核对其他设备的记录。')
+  if(res.status===429)throw Error('操作过于频繁，请稍后重试。')
+  if(!res.ok)throw Error(path.startsWith('/auth/')?'账号或密码错误、号码已注册或认证暂不可用。':'云端请求失败（'+res.status+'），请检查网络及登录状态。')
+  return res.status===204?null:await res.json()
+ }finally{clearTimeout(timeout)}
+}
+const trainingPath='/rest/v1/training_v1'
+async function db(p,query='',method='GET',body){
+ if(Date.now()>p.expires){
+  p.refreshing??=requestCloud('/auth/v1/token?grant_type=refresh_token','POST',{refresh_token:p.refresh}).then(s=>tokens(p,s)).finally(()=>p.refreshing=null)
+  await p.refreshing
+ }
+ return requestCloud(trainingPath+query,method,body,p.token)
+}
+function tokens(p,s){
+ if(!s.access_token||!s.refresh_token||!s.user?.id||p.id&&p.id!==s.user.id)throw Error('未取得有效登录会话。')
+ Object.assign(p,{id:s.user.id,token:s.access_token,refresh:s.refresh_token,expires:Date.now()+(s.expires_in-60)*1000})
+}
+async function readAccount(p){
+ const list=await db(p,'?select=version,payload,user_id')
+ if(!list.length){
+  if(p.version)throw Error('未找到原记录，已停止读取。')
+  return {rows:[],planner:blankPlanner()}
+ }
+ if(list.length!==1||list[0].user_id!==p.id)throw Error('账号校验失败。')
+ const data=await unseal(p,list[0].payload)
+ p.version=list[0].version
+ return data
+}
+function syncStatus(p,label,message,warn=false){
+ if(currentProfile!==p)return
+ $('account').textContent=label
+ $('account').dataset.warn=warn
+ $('cloudMessage').textContent=message
+ $('retryCloud').hidden=!p.dirty||p.busy
+ $('copyGuest').hidden=!!p.version||p.dirty
+ $('pullCloud').disabled=!!p.busy
+ $('logout').disabled=!!p.busy
+}
+function queueTraining(p){
+ p.dirty=true
+ p.change++
+ if(p.busy)return
+ p.busy=true
+ syncStatus(p,'同步中','正在加密并保存，请勿关闭页面。',true)
+ queueMicrotask(async()=>{
+  try{
+   while(p.dirty){
+    const change=p.change,payload=await seal(p,{rows,planner})
+    if(payload.length>2000000)throw Error('记录超过单账号同步上限。')
+    const v=p.version
+    const result=await db(p,v?'?version=eq.'+v:'',v?'PATCH':'POST',{payload,version:v+1})
+    if(result.length!==1||result[0].user_id!==p.id||result[0].version!==v+1)throw Error('云端记录已变化，未覆盖另一台设备的修改。')
+    p.version=v+1
+    p.dirty=p.change!==change
+   }
+   p.busy=false
+   syncStatus(p,'已同步','保存成功。切换设备前请确认已同步。')
+  }catch(e){
+   p.busy=false
+   syncStatus(p,'未同步',e.message+' 本页修改尚未保存，关闭会丢失。请重试或先抄录修改。',true)
+   toast('保存失败，点右上角「未同步」查看。')
+  }
+ })
+}
+window.addEventListener('beforeunload',e=>{if(currentProfile?.dirty){e.preventDefault();e.returnValue=true}})
+let registering=false,authBusy=false
+function authMode(reg){
+ registering=reg
+ $('repeatLabel').hidden=!reg
+ $('accountRepeat').required=reg
+ $('accountPass').autocomplete=reg?'new-password':'current-password'
+ $('authSubmit').textContent=reg?'注册并登录':'登录'
+ $('authToggle').textContent=reg?'已有账号':'注册新账号'
+ $('cloudMessage').textContent=''
+}
+$('account').onclick=()=>{
+ $('authForm').hidden=!!currentProfile
+ $('sessionPanel').hidden=!currentProfile
+ if(!currentProfile)authMode(false)
+ $('accountBox').showModal()
+}
+$('accountBox').onclose=()=>$('authForm').reset()
+$('accountBox').oncancel=e=>{if(authBusy)e.preventDefault()}
+$('authToggle').onclick=()=>authMode(!registering)
+$('authForm').onsubmit=async e=>{
+ e.preventDefault()
+ if(authBusy)return
+ const phone=$('accountPhone').value.replace(/[\s-]/g,'').replace(/^\+86/,'')
+ const password=$('accountPass').value
+ const msg=$('cloudMessage')
+ if(!/^1[3-9]\d{9}$/.test(phone))return msg.textContent='请输入有效的 11 位大陆手机号。'
+ if(password.length<12||!password.trim())return msg.textContent='密码至少 12 位。'
+ if(registering&&password!==$('accountRepeat').value)return msg.textContent='两次密码不一致。'
+ if(!crypto.subtle)return msg.textContent='请通过 HTTPS 使用支持加密的浏览器。'
+ const controls=$('accountBox').querySelectorAll('#authForm input,#authForm button,.close')
+ authBusy=true
+ controls.forEach(el=>el.disabled=true)
+ msg.textContent='正在保护账号并读取云端训练…'
+ try{
+  const {key,auth}=await credentials(phone,password)
+  const session=await requestCloud(registering?'/auth/v1/signup':'/auth/v1/token?grant_type=password','POST',auth)
+  const p={key,version:0,change:0}
+  tokens(p,session)
+  const data=await readAccount(p)
+  switchProfile(p,data)
+  $('who').textContent=phone.slice(0,3)+' **** '+phone.slice(-4)
+  $('authForm').reset()
+  $('authForm').hidden=true;$('sessionPanel').hidden=false
+  syncStatus(p,'已登录',p.version?'已读取云端训练。':'云端暂无记录，可从本机导入或开始新训练。')
+ }catch(e){msg.textContent='登录未完成。'+(e instanceof TypeError?'网络连接失败，请稍后重试。':e.message)}
+ finally{authBusy=false;controls.forEach(el=>el.disabled=false)}
+}
+$('copyGuest').onclick=()=>{
+ const p=currentProfile
+ if(!p||p.busy||p.version||p.dirty||!confirm('确认本机的游客训练记录、计划和感受都属于你？将加密复制到当前账号，本机原记录仍保留。'))return
+ try{switchProfile(p,trainingData(localTraining()));queueTraining(p)}catch{$('cloudMessage').textContent='本机训练记录格式异常，未同步，请在游客模式核对。'}
+}
+$('retryCloud').onclick=()=>{if(currentProfile?.dirty)queueTraining(currentProfile)}
+$('pullCloud').onclick=async()=>{
+ const p=currentProfile
+ if(!p||p.busy||!confirm('重新读取云端将丢弃本页未同步的改动和视频编辑，继续吗？'))return
+ p.busy=true
+ syncStatus(p,'读取中','正在读取…')
+ $('accountBox').querySelector('.close').disabled=true
+ authBusy=true
+ try{
+  const data=await readAccount(p)
+  switchProfile(p,data);p.dirty=false;p.busy=false
+  syncStatus(p,'已同步','已读取最新记录。')
+ }catch(e){p.busy=false;syncStatus(p,'读取失败',e.message,true)}
+ finally{authBusy=false;$('accountBox').querySelector('.close').disabled=false}
+}
+$('logout').onclick=()=>{
+ const p=currentProfile
+ if(!p||p.busy||p.dirty&&!confirm('尚有未同步修改，退出会丢失。仍退出？'))return
+ requestCloud('/auth/v1/logout?scope=local','POST',undefined,p.token).catch(()=>{})
+ switchProfile(null,localTraining())
+ $('who').textContent='';$('account').textContent='登录 / 注册';$('account').dataset.warn=false
+ $('cloudMessage').textContent='';$('accountBox').close()
+}

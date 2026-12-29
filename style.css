@@ -286,3 +286,17 @@ summary{cursor:pointer}
 #nextLifts{margin-bottom:16px}
 @media(max-width:960px){nav{gap:16px}.bar{gap:16px}}
 @media(max-width:680px){nav{gap:0}nav button{font-size:clamp(12px,3.6vw,15px)}#cycleDays{grid-template-columns:repeat(4,1fr);gap:5px}#cycleDays button{padding:7px 0}#planShortcut{font-size:14px;padding:14px 12px}#planTasks label{font-size:14px}#planTasks small{max-width:46%}}
+
+#account{margin-left:-12px;padding:9px 13px;font-size:14px;white-space:nowrap;border-radius:12px;background:#171819;color:white}
+#account[data-warn=true]{background:#a63609}
+#accountBox{max-height:88dvh;overflow:auto;width:min(440px,94vw)}
+#accountBox label{display:grid;gap:6px;margin-block:14px}
+#accountBox input{width:100%;font-size:16px;min-width:0}
+#accountBox .agree{display:flex;align-items:flex-start;font-size:14px;line-height:1.6}
+#accountBox .agree input{width:18px;height:18px;flex:none}
+#accountBox .row{flex-wrap:wrap}
+#accountBox .row button{border:1px solid #ddd;padding:10px;border-radius:10px}
+#accountBox [hidden]{display:none}
+#cloudMessage{color:#96370c;line-height:1.6}
+@media(max-width:1100px){#privacy span{display:none}.bar{gap:12px}#account{margin-left:0}}
+@media(max-width:380px){#logo{font-size:21px}#account{padding:8px;font-size:13px}.bar{gap:6px}}
